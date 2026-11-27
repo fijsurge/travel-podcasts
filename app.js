@@ -2208,7 +2208,7 @@
     if (!('mediaSession' in navigator) || !ep) return;
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: ep.chapters[chIdx].label, artist: ep.title, album: 'Travel Podcasts',
+        title: ep.chapters[chIdx].label, artist: ep.title, album: 'The P&P Travels',
         artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }],
       });
       navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
@@ -2599,7 +2599,7 @@
   let view = 'home'; // 'home' | 'search' | 'library' | 'create' | 'playlist' | 'player'
   let lastTab = '#/';
   const TAB_HASH = { home: '#/', search: '#/search', library: '#/library', create: '#/create' };
-  const TITLES = { home: 'Travel Podcasts', search: 'Search', library: 'Library', create: 'Create' };
+  const TITLES = { home: 'The P&P Travels', search: 'Search', library: 'Library', create: 'Create' };
   function setBar(pct) { $('bar-fill').style.width = pct + '%'; $('mini-fill').style.width = pct + '%'; }
   function updateMini() {
     const show = !!ep && view !== 'player';
@@ -2622,7 +2622,7 @@
     $('as-wrap').hidden = !(v === 'home' || v === 'library');
     const active = isTab ? v : v === 'playlist' ? 'library' : null;
     document.querySelectorAll('#tabbar a').forEach((a) => { if (a.dataset.tab === active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-    if (isTab) { lastTab = TAB_HASH[v]; $('title').textContent = TITLES[v]; document.title = v === 'home' ? 'Travel Podcasts' : TITLES[v] + ' \u00b7 Travel Podcasts'; }
+    if (isTab) { lastTab = TAB_HASH[v]; $('title').textContent = TITLES[v]; document.title = v === 'home' ? 'The P&P Travels' : TITLES[v] + ' \u00b7 Travel Podcasts'; }
     window.scrollTo({ top: 0 });
     updateMini();
   }
@@ -2979,7 +2979,7 @@
     $('update-now').addEventListener('click', reloadNow);
     $('share-app').addEventListener('click', async () => {
       const url = location.href.split('#')[0];
-      try { if (navigator.share) { await navigator.share({ title: 'Travel Podcasts', text: 'Our travel podcasts app:', url }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+      try { if (navigator.share) { await navigator.share({ title: 'The P&P Travels', text: 'Our travel podcasts app:', url }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
       try { await navigator.clipboard.writeText(url); showToast('Link copied. Paste it into a message.'); } catch (e) { window.prompt('Copy this link:', url); }
     });
     $('map-gps').addEventListener('click', toggleWalkGps);
