@@ -63,3 +63,21 @@ Each phone remembers the version it last synced. When both phones changed a trip
 - The key can only create and read issues in this one repository.
 - Requests without the family code are refused. The Worker also refuses other websites and stops at 15 waiting requests (and 15 waiting reports).
 - To shut it off, delete the Worker in Cloudflare or revoke the GitHub token.
+
+## Asking Claude about trips
+**Trips > Bring in an itinerary** (and **Ask Claude** on a trip page) send pasted text, a document or photo (PDF,
+Word, a screenshot; up to about 4 MB, and photos are shrunk on the phone), or a Google Doc link. They go through the
+same Worker and `TRIPS_TOKEN` to the private trips repository:
+- the request becomes an issue labelled `trip-request`
+- a document is stored under `inbox/`
+- a shared Google Doc's text is fetched by the Worker and added to the issue
+
+The scheduled Claude task, which a new `trip-request` issue starts within a minute or two, answers with
+`suggestions/<issue number>.json` (see `tools/TRIP_REQUESTS.md`). The app shows it as a card to look over:
+- **Add this trip**, or **Apply** the ticked changes
+- **Turn it down**
+- **Ask for something different**
+
+What you chose goes back to the request as a comment, so Claude learns what you like (`profile.md` in that repository).
+Claude never changes a trip itself. The app shows these buttons only once the Worker has this update.
+

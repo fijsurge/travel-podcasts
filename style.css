@@ -207,7 +207,7 @@ mark { background: var(--hl); color: var(--hl-ink); border-radius: 3px; padding:
 .field { display: grid; gap: 6px; font-weight: 650; font-size: .9rem; margin-top: 10px; }
 .field.check { display: flex; align-items: center; gap: 10px; font-weight: 500; font-size: 1rem; min-height: 44px; }
 .field.check input { width: 22px; height: 22px; }
-select, input[type=text], input[type=search], input[type=date], input[type=time], input[type=number], textarea {
+select, input[type=text], input[type=search], input[type=date], input[type=time], input[type=number], input[type=url], textarea {
   width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line);
   background: var(--surface); font-weight: 400; font-size: 1rem;
 }
@@ -643,6 +643,28 @@ dialog.map-full[open] { display: flex; flex-direction: column; }
 .undo-bar .btn-sm { flex: none; background: var(--signal); color: var(--on-signal); border-color: var(--signal); min-height: 36px; }
 body.has-mini .undo-bar { bottom: calc(env(safe-area-inset-bottom) + var(--tab-h) + 82px); }
 .sync-note { margin: 0 0 12px; }
+/* asking Claude */
+.file-chip { display: flex; align-items: center; gap: 10px; margin: 2px 0 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; font-size: .92rem; }
+.file-chip span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 650; }
+.danger-text { color: var(--danger); }
+.claude-box { display: grid; gap: 8px; margin: 4px 0 14px; }
+.cl-card { display: grid; gap: 2px; width: 100%; text-align: left; padding: 12px 14px; border-radius: 14px; border: 2px solid var(--signal); background: var(--surface); color: inherit; font: inherit; cursor: pointer; }
+.cl-card strong { font-weight: 700; }
+.cl-card small, .cl-wait small { color: var(--muted); font-size: .85rem; }
+.cl-wait { display: flex; gap: 10px; align-items: center; margin: 0; padding: 10px 14px; border-radius: 14px; border: 1px dashed var(--line); font-size: .92rem; }
+.cl-wait::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--signal); animation: cl-pulse 1.6s ease-in-out infinite; }
+@keyframes cl-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .cl-wait::before { animation: none; } }
+.cl-summary { margin: 0 0 6px; }
+.cl-questions { margin: 0 0 8px; padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
+.cl-questions ul { margin: 4px 0 0; padding-left: 1.2rem; }
+.cl-day { margin: 10px 0 4px; font: 400 1.05rem var(--serif); }
+.cl-stops { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.cl-stops li { display: flex; gap: 10px; font-size: .93rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.cl-stops .t { flex: none; width: 4.6rem; color: var(--muted); }
+.cl-stops .n { display: grid; min-width: 0; }
+.cl-stops .n small { color: var(--muted); }
+.sg-item.stale label { opacity: .55; }
 .sync-note.ok::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--st-ready); margin-right: 6px; vertical-align: 1px; }
 .sync-note.error { color: var(--danger); }
 .trip-head .sync-note { margin-top: 10px; }

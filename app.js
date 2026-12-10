@@ -1561,6 +1561,13 @@
     $('cr-hint').hidden = ready;
     if (ready) loadRequests();
   }
+  // A document goes as plain text (a "TPUPLOAD {meta}" line, then the file as base64) so the relay can pass it on without parsing it.
+  async function relayRaw(text) {
+    const r = relay();
+    const res = await fetch(r.url, { method: 'POST', headers: { 'Content-Type': 'text/plain', 'X-Family-Code': r.code }, body: text });
+    let data = null; try { data = await res.json(); } catch (e) { /* not json */ }
+    return { ok: res.ok && !!(data && data.ok), status: res.status, data };
+  }
   async function relayPost(body) {
     const r = relay();
     const res = await fetch(r.url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Family-Code': r.code }, body: JSON.stringify(body) });
@@ -3140,7 +3147,7 @@
   /* ---------- start up ---------- */
   async function init() {
     // The trip planner (trips.js) uses these; it loads after this file.
-    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayReady };
+    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady };
     wire(); buildSpeedButtons(); bindMediaKeys();
     if (synth) {
       loadVoices();

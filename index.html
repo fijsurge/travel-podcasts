@@ -574,6 +574,45 @@
   </form>
 </dialog>
 
+<!-- Ask Claude: bring in an itinerary, or ask for changes to a trip -->
+<dialog id="dlg-ask">
+  <form method="dialog" class="sheet" autocomplete="off">
+    <h2 id="ask-title">Bring in an itinerary</h2>
+    <p class="fine" id="ask-intro"></p>
+    <label class="field" id="ask-name-wrap">Trip name (optional)
+      <input id="ask-name" type="text" maxlength="60" placeholder="Lisbon at New Year">
+    </label>
+    <label class="field"><span id="ask-text-label">Paste the itinerary, or tell Claude about the trip</span>
+      <textarea id="ask-text" rows="7" maxlength="20000"></textarea>
+    </label>
+    <button class="ghost wide" id="ask-file-btn" type="button">Add a document or photo</button>
+    <p class="file-chip" id="ask-file-chip" hidden><span id="ask-file-name"></span><button type="button" class="linkish" id="ask-file-clear">Remove</button></p>
+    <input id="ask-file" type="file" hidden accept=".pdf,.doc,.docx,.odt,.rtf,.txt,.md,.csv,.html,image/*,application/pdf">
+    <label class="field">Or a Google Doc link
+      <input id="ask-doc" type="url" inputmode="url" placeholder="https://docs.google.com/document/d/...">
+    </label>
+    <p class="fine">Share the doc as &ldquo;anyone with the link can view&rdquo; first, or add it above as a document instead.</p>
+    <p class="error" id="ask-err" role="alert" hidden></p>
+    <button class="primary wide" id="ask-send" type="button">Send to Claude</button>
+    <button class="ghost wide" value="close">Cancel</button>
+  </form>
+</dialog>
+
+<!-- Claude's suggestion, to approve or turn down -->
+<dialog id="dlg-claude">
+  <form method="dialog" class="sheet">
+    <h2 id="cl-title">Claude&rsquo;s suggestion</h2>
+    <p id="cl-summary" class="cl-summary"></p>
+    <div class="cl-questions" id="cl-questions" hidden></div>
+    <div id="cl-body"></div>
+    <p class="sg-warn" id="cl-warn" role="alert" hidden></p>
+    <button class="primary wide" id="cl-apply" type="button">Add this trip</button>
+    <button class="ghost wide" id="cl-reply" type="button">Ask for something different</button>
+    <button class="ghost wide danger-text" id="cl-reject" type="button">Turn it down</button>
+    <button class="ghost wide" value="close">Decide later</button>
+  </form>
+</dialog>
+
 <!-- Options for a stop or a trip -->
 <dialog id="dlg-sact">
   <form method="dialog" class="sheet">

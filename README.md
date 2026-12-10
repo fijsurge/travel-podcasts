@@ -22,6 +22,8 @@ time or just "morning/afternoon/evening", a length, a map pin, and a **Fixed** m
 - Every change shows an **Undo** button. With the request relay set up (and its `TRIPS_TOKEN`, see relay/README.md),
   trips are shared between phones through the private repository `travel-podcasts-trips`; without it they stay on the
   phone. **More > Save a copy** writes a backup file that **Open a trip file** reads on any phone.
+- **Bring in an itinerary** / **Ask Claude:** paste text, add a PDF, Word file or photo, or give a Google Doc link.
+  Claude answers with a new trip or a list of changes for you to approve (needs the relay; see relay/README.md).
 - Place search uses OpenStreetMap's Nominatim, only when you tap Find.
 
 ## Add an episode

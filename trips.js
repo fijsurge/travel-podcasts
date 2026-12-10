@@ -226,14 +226,36 @@
     return null;
   }
   function applyOps(trip, ops) {
-    ops.forEach((op) => {
+    // Trip-wide changes first, so stops can be added to days a suggestion makes.
+    const rank = (op) => (op.type === 'trip' || op.type === 'days' ? 0 : 1);
+    ops.slice().sort((a, b) => rank(a) - rank(b)).forEach((op) => {
+      if (op.type === 'trip') {
+        const set = op.set || {};
+        if (set.name) trip.name = String(set.name).slice(0, 60);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(set.start || '')) trip.start = set.start;
+        return;
+      }
+      if (op.type === 'days') { const n = Math.min(60, Math.max(1, op.count | 0)); while (trip.days.length < n) trip.days.push({ id: uid('d'), stops: [] }); return; }
+      if (op.type === 'add') {
+        const day = trip.days[op.toDay]; if (!day) return;
+        const st = normStop(Object.assign({}, op.stop, { id: uid('s'), status: 'todo', at: null }));
+        const j = op.beforeId ? day.stops.findIndex((x) => x.id === op.beforeId) : -1;
+        if (j >= 0) day.stops.splice(j, 0, st); else day.stops.push(st);
+        return;
+      }
       const f = findStop(trip, op.stopId); if (!f) return;
+      if (op.type === 'remove') { trip.days[f.d].stops.splice(f.i, 1); return; }
+      if (op.type === 'edit') {
+        const keep = { id: f.s.id, status: f.s.status, at: f.s.at };
+        Object.assign(f.s, normStop(Object.assign({}, f.s, op.set || {}, keep)));
+        return;
+      }
       if (op.type === 'retime') f.s.time = op.to;
       else if (op.type === 'skip') { f.s.status = 'skipped'; f.s.at = Date.now(); }
       else if (op.type === 'move' || op.type === 'place') {
         trip.days[f.d].stops.splice(f.i, 1);
         Object.assign(f.s, { status: 'todo', at: null, time: '', part: op.type === 'move' ? f.s.part : '' });
-        const list = trip.days[op.toDay].stops;
+        const list = (trip.days[op.toDay] || trip.days[f.d]).stops;
         const j = op.beforeId ? list.findIndex((x) => x.id === op.beforeId) : -1;
         if (j >= 0) list.splice(j, 0, f.s); else list.push(f.s);
       }
@@ -326,7 +348,13 @@
   async function canSync() {
     if (!T.relayReady()) return false;
     if (sync.can == null || (sync.can === false && Date.now() - (sync.canAt || 0) > 600000)) {
-      try { const r = await T.relayPost({ ping: true }); sync.can = !!(r.ok && r.data && r.data.trips); sync.canAt = Date.now(); }
+      try {
+        const r = await T.relayPost({ ping: true });
+        sync.can = !!(r.ok && r.data && r.data.trips); sync.canAt = Date.now();
+        // Only a relay that knows "ask." requests may get them: an older one would file the text as a public episode request.
+        const a = !!(r.ok && r.data && r.data.asks);
+        if (a !== canAsk()) { store.set('tp.asks.ok', a); if (tripsVisible() && !dialogOpen()) setTimeout(render, 0); }
+      }
       catch (e) { return null; } // offline: unknown
     }
     return sync.can;
@@ -402,6 +430,7 @@
       sync.busy = false;
     }
     if (sync.changed && tripsVisible() && !dialogOpen()) render(); else drawSync();
+    if (sync.state === 'ok') runAsks();
     if (sync.again) { sync.again = false; syncSoon(500); }
   }
   function syncText() {
@@ -418,6 +447,248 @@
     return p;
   }
   function drawSync() { const p = $('trip-sync'); if (p) { p.textContent = syncText(); p.className = 'fine sync-note ' + sync.state; } }
+
+  /* ---------- asking Claude: requests go to the private repository as issues, answers come back as suggestions ----------
+   * tp.asks keeps what this phone last heard: requests still waiting, Claude's suggestions (each the parsed file), and
+   * answers (approved / turned down) still to report when the relay was out of reach. Nothing Claude sends changes a
+   * trip until you approve it here. */
+  let asks = Object.assign({ pending: [], suggestions: {}, outbox: [] }, store.get('tp.asks', {}) || {});
+  const saveAsks = () => store.set('tp.asks', asks);
+  const canAsk = () => T.relayReady() && store.get('tp.asks.ok', false) === true;
+  let askCtx = null, askFile = null, cl = null;
+  const MAX_FILE = 4.4 * 1024 * 1024;
+  const ago = (at) => { const m = Math.round((Date.now() - new Date(at).getTime()) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short' }); };
+
+  function openAsk(kind, trip, replyTo) {
+    askCtx = { kind, trip, replyTo };
+    const isNew = kind === 'new';
+    $('ask-title').textContent = isNew ? 'Bring in an itinerary' : kind === 'reply' ? 'Reply to Claude' : 'Ask Claude about this trip';
+    $('ask-intro').textContent = isNew
+      ? 'Paste an itinerary, add a document or photo (PDF, Word, a screenshot), or give a Google Doc link. Claude turns it into a trip for you to look over before it is added.'
+      : kind === 'reply' ? 'Say what to change, or answer Claude\u2019s questions. Claude sends a new suggestion.'
+        : 'Ask for a change, or bring in new details (a booking, a list of restaurants, an updated plan). Claude sends back changes for you to approve.';
+    $('ask-name-wrap').hidden = !isNew;
+    $('ask-text-label').textContent = isNew ? 'Paste the itinerary, or tell Claude about the trip' : 'Your message';
+    $('ask-text').placeholder = isNew ? 'Dec 28 to Jan 2, Lisbon. Day 1: arrive 11 am, hotel in Chiado, dinner booked 8 pm at...' : kind === 'reply' ? 'Make day 2 lighter, we land late.' : 'Add the restaurants from this list where they fit. / The hotel changed, here is the booking.';
+    ['ask-name', 'ask-text', 'ask-doc'].forEach((id) => { $(id).value = ''; });
+    setAskFile(null);
+    $('ask-err').hidden = true;
+    $('ask-send').disabled = false; $('ask-send').textContent = 'Send to Claude';
+    $('dlg-ask').showModal();
+  }
+  function setAskFile(f) {
+    askFile = f;
+    $('ask-file-chip').hidden = !f;
+    $('ask-file-btn').hidden = !!f;
+    if (f) $('ask-file-name').textContent = f.name + ' (' + Math.max(1, Math.round(f.blob.size / 1024)) + ' KB)';
+  }
+  const askErr = (m) => { $('ask-err').textContent = m; $('ask-err').hidden = false; };
+  // Phone photos are large: shrink them to at most 2000 px on the long side (still easy to read) as a JPEG.
+  async function shrinkImage(file) {
+    try {
+      const bmp = await createImageBitmap(file);
+      const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
+      return blob ? { blob, type: 'image/jpeg', name: file.name.replace(/\.[^.]*$/, '') + '.jpg' } : null;
+    } catch (e) { return null; }
+  }
+  async function pickAskFile(file) {
+    $('ask-err').hidden = true;
+    let f = { blob: file, type: file.type || '', name: file.name || 'document' };
+    if (!f.type) { const ext = (f.name.match(/\.(\w+)$/) || [])[1] || ''; f.type = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', doc: 'application/msword', odt: 'application/vnd.oasis.opendocument.text', txt: 'text/plain', md: 'text/markdown', rtf: 'application/rtf', csv: 'text/csv' }[ext.toLowerCase()] || ''; }
+    if (/^image\//.test(f.type) && (file.size > 900 * 1024 || /hei[cf]/.test(f.type))) f = (await shrinkImage(file)) || f;
+    if (!f.type) return askErr('Add a PDF, a Word or text document, or a photo.');
+    if (f.blob.size > MAX_FILE) return askErr('That file is too large to send (about 4 MB at most). Try a PDF, or paste the text.');
+    setAskFile(f);
+  }
+  const toB64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).replace(/^[^,]*,/, '')); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+  async function sendAsk() {
+    const { kind, trip, replyTo } = askCtx;
+    const text = $('ask-text').value.trim(), doc = $('ask-doc').value.trim(), name = $('ask-name').value.trim();
+    if (!text && !doc && !askFile) return askErr(kind === 'new' ? 'Paste the itinerary, add a document, or give a Google Doc link.' : 'Write your message first.');
+    if (doc && !/^https:\/\/docs\.google\.com\/document\/d\//.test(doc)) return askErr('That does not look like a Google Doc link. It starts with https://docs.google.com/document/d/');
+    if (!canAsk()) return askErr('The request relay needs its latest update before it can take this (see relay/README.md).');
+    if (!T.online()) return askErr('You need a connection to send this. Your text stays here; try again when you are back online.');
+    const b = $('ask-send'); b.disabled = true; $('ask-err').hidden = true;
+    try {
+      let file;
+      if (askFile) {
+        b.textContent = 'Sending the document\u2026';
+        const r = await T.relayRaw('TPUPLOAD ' + JSON.stringify({ name: askFile.name, type: askFile.type }) + '\n' + await toB64(askFile.blob));
+        if (!r.ok) throw new Error((r.data && r.data.error) || 'The relay did not take the document (' + r.status + ').');
+        file = r.data.path;
+      }
+      b.textContent = 'Sending\u2026';
+      const firstLine = (text.split('\n')[0] || '').slice(0, 60);
+      const title = kind === 'new' ? (name || firstLine || (askFile ? askFile.name : 'An itinerary')) : (trip ? trip.name + ': ' : '') + (firstLine || 'a change');
+      const d = await call({ op: 'ask.send', kind, title, text, docUrl: doc || undefined, file, tripId: trip ? trip.id : undefined, tripName: kind === 'new' ? name || undefined : trip && trip.name, replyTo: replyTo || undefined });
+      if (!d.ok) throw new Error(d.error || 'Could not send.');
+      asks.pending.push({ number: d.number, title, at: new Date().toISOString(), tripId: trip ? trip.id : null });
+      if (replyTo) answered(replyTo, 'Asked for something different instead (request #' + d.number + ').');
+      saveAsks();
+      $('dlg-ask').close();
+      showToast('Sent to Claude. The answer shows up here, usually within a few minutes.');
+      render();
+    } catch (e) {
+      askErr(e instanceof TypeError ? 'Could not reach the relay. Check the connection and try again.' : e.message);
+      b.disabled = false; b.textContent = 'Send to Claude';
+    }
+  }
+
+  // Asks the relay what is waiting and what Claude has answered.
+  async function runAsks() {
+    if (!T.online() || (await canSync()) !== true || !canAsk()) return;
+    try {
+      for (const a of asks.outbox.slice()) { await call({ op: 'ask.done', id: a.id, note: a.note }); asks.outbox = asks.outbox.filter((x) => x !== a); saveAsks(); }
+      const d = await call({ op: 'ask.list' });
+      const before = asText([asks.pending, Object.keys(asks.suggestions)]);
+      let fresh = 0;
+      asks.pending = d.pending;
+      const live = new Set(d.suggestions.map((x) => x.id));
+      Object.keys(asks.suggestions).forEach((id) => { if (!live.has(id)) delete asks.suggestions[id]; });
+      for (const x of d.suggestions) {
+        if (asks.outbox.some((a) => a.id === x.id)) continue; // already answered here
+        if (asks.suggestions[x.id] && asks.suggestions[x.id].sha === x.sha) continue;
+        const g = await call({ op: 'ask.get', id: x.id });
+        if (g.ok) { if (!asks.suggestions[x.id]) fresh++; asks.suggestions[x.id] = { sha: g.sha, s: g.suggestion, at: Date.now() }; }
+      }
+      saveAsks();
+      if (fresh) showToast(fresh === 1 ? 'Claude\u2019s suggestion is ready.' : fresh + ' suggestions from Claude are ready.');
+      if (before !== asText([asks.pending, Object.keys(asks.suggestions)]) && tripsVisible() && !dialogOpen()) render();
+    } catch (e) { /* tried again with the next sync */ }
+  }
+  // Tells Claude (through a comment on the request) what you did with a suggestion, and clears it.
+  function answered(id, note) {
+    delete asks.suggestions[id];
+    asks.outbox.push({ id: String(id), note });
+    saveAsks();
+    setTimeout(runAsks, 300);
+  }
+
+  // The "Claude" cards: on the list page everything, on a trip page what belongs to that trip.
+  function claudeBox(trip) {
+    const box = mk('div', 'claude-box');
+    Object.keys(asks.suggestions).sort((a, b) => a - b).forEach((id) => {
+      const s = asks.suggestions[id].s || {};
+      if (trip ? s.tripId !== trip.id : false) return;
+      const c = mk('button', 'cl-card'); c.type = 'button';
+      const target = s.tripId && tripById(s.tripId);
+      const head = s.trip ? 'A new trip from Claude: ' + ((s.trip && s.trip.name) || 'untitled') : (s.ops && s.ops.length ? 'Claude suggests ' + s.ops.length + (s.ops.length === 1 ? ' change' : ' changes') : 'Claude has a question') + (target && !trip ? ' to ' + target.name : '');
+      c.append(mk('strong', '', head), mk('small', '', (s.summary || '').slice(0, 140) || 'Tap to look it over.'));
+      c.addEventListener('click', () => openReview(id));
+      box.append(c);
+    });
+    asks.pending.forEach((p) => {
+      if (trip ? p.tripId !== trip.id : false) return;
+      const w = mk('p', 'cl-wait'); const t = mk('span', '');
+      t.append(document.createTextNode('Waiting for Claude: ' + p.title + ' '), mk('small', '', '\u00b7 sent ' + ago(p.at)));
+      w.append(t); box.append(w);
+    });
+    return box.childNodes.length ? box : null;
+  }
+
+  // Ops Claude may send, on top of the app's own retime/move/place/skip.
+  function opOk(trip, op) {
+    if (!op || typeof op !== 'object') return false;
+    if (op.type === 'trip' || op.type === 'days') return true;
+    if (op.type === 'add') return !!op.stop && Number.isInteger(op.toDay) && op.toDay >= 0 && op.toDay < 60;
+    if (!findStop(trip, op.stopId)) return false;
+    if (op.type === 'move' || op.type === 'place') return Number.isInteger(op.toDay) && op.toDay >= 0 && op.toDay < 60;
+    if (op.type === 'retime') return /^\d{2}:\d{2}$/.test(op.to || '');
+    return op.type === 'edit' || op.type === 'remove' || op.type === 'skip';
+  }
+  function opText(trip, op) {
+    if (op.text) return op.text;
+    const f = op.stopId && findStop(trip, op.stopId), n = f ? f.s.name : '';
+    return { add: 'Add ' + ((op.stop && op.stop.name) || 'a stop') + ' on day ' + (op.toDay + 1), edit: 'Change ' + n, remove: 'Remove ' + n, retime: 'Move ' + n + ' to ' + op.to, skip: 'Skip ' + n, move: 'Move ' + n + ' to day ' + (op.toDay + 1), place: 'Move ' + n + ' to day ' + (op.toDay + 1), trip: 'Change the trip details', days: 'Make the trip ' + op.count + ' days' }[op.type] || 'A change';
+  }
+
+  function openReview(id) {
+    const rec = asks.suggestions[id]; if (!rec) return;
+    const s = rec.s || {};
+    cl = { id, s };
+    const target = s.tripId ? tripById(s.tripId) : null;
+    $('cl-title').textContent = s.trip ? 'A new trip from Claude' : 'Claude\u2019s suggestion' + (target ? ' for ' + target.name : '');
+    $('cl-summary').textContent = s.summary || '';
+    const q = $('cl-questions'); q.textContent = '';
+    const qs = Array.isArray(s.questions) ? s.questions.filter(Boolean) : [];
+    q.hidden = !qs.length;
+    if (qs.length) { q.append(mk('strong', '', 'Claude asks')); const ul = mk('ul'); qs.forEach((x) => ul.append(mk('li', '', String(x)))); q.append(ul); }
+    const bodyEl = $('cl-body'); bodyEl.textContent = '';
+    const warn = (m) => { $('cl-warn').textContent = m; $('cl-warn').hidden = !m; };
+    warn('');
+    const apply = $('cl-apply');
+    if (s.trip) {
+      const t = normTrip(s.trip);
+      bodyEl.append(mk('p', 'fine', t.name + ' \u00b7 ' + tripDates(t) + ' \u00b7 ' + t.days.length + (t.days.length === 1 ? ' day' : ' days')));
+      t.days.forEach((d, di) => {
+        bodyEl.append(mk('h3', 'cl-day', dayLabel(dayDate(t, di), { weekday: 'long', day: 'numeric', month: 'long' })));
+        const ul = mk('ul', 'cl-stops');
+        if (!d.stops.length) ul.append(mk('li', 'fine', 'Nothing planned yet.'));
+        d.stops.forEach((x) => {
+          const li = mk('li');
+          li.append(mk('span', 't', x.time ? clock(hm(x.time)) : x.part ? PARTS[x.part] : ''));
+          const n = mk('span', 'n'); n.append(mk('strong', '', x.name), mk('small', '', stopMeta(x) + (x.notes ? ' \u00b7 ' + x.notes.slice(0, 120) : '')));
+          li.append(n); ul.append(li);
+        });
+        bodyEl.append(ul);
+      });
+      apply.hidden = false; apply.textContent = 'Add this trip';
+    } else if (Array.isArray(s.ops) && s.ops.length) {
+      if (!target) warn('That trip is not on this phone any more, so these changes cannot be applied.');
+      const ul = mk('ul', 'sg-list');
+      s.ops.forEach((op, i) => {
+        const ok = !!target && opOk(target, op);
+        const li = mk('li', 'sg-item' + (ok ? '' : ' stale'));
+        const lab = mk('label', '');
+        const cb = mk('input'); cb.type = 'checkbox'; cb.checked = ok; cb.disabled = !ok; cb.dataset.i = String(i);
+        const t = mk('span', ''); t.append(mk('strong', '', target ? opText(target, op) : op.text || 'A change'), mk('small', '', ok ? op.why || '' : 'That stop has changed since Claude looked, so this one is left out.'));
+        lab.append(cb, t); li.append(lab); ul.append(li);
+      });
+      bodyEl.append(ul);
+      apply.hidden = !target; apply.textContent = s.ops.length > 1 ? 'Apply the ticked changes' : 'Apply';
+    } else apply.hidden = true;
+    $('cl-reply').textContent = qs.length && apply.hidden ? 'Answer Claude' : 'Ask for something different';
+    $('dlg-claude').showModal();
+  }
+  function applyReview() {
+    if (!cl) return;
+    const { id, s } = cl;
+    if (s.trip) {
+      const t = normTrip(Object.assign({}, s.trip, { id: uid('t'), created: Date.now(), updated: Date.now(), sample: undefined }));
+      remember(null, 'Trip added.');
+      trips.push(t); save(t);
+      $('dlg-claude').close();
+      answered(id, 'Added the trip "' + t.name + '" as suggested.');
+      offerUndo('Trip added.');
+      location.hash = '#/trip/' + encodeURIComponent(t.id);
+      return;
+    }
+    const trip = tripById(s.tripId); if (!trip) return;
+    const boxes = [...$('cl-body').querySelectorAll('input[type=checkbox]')];
+    const keep = boxes.filter((c) => c.checked).map((c) => s.ops[+c.dataset.i]);
+    const left = boxes.filter((c) => !c.checked && !c.disabled).map((c) => opText(trip, s.ops[+c.dataset.i]));
+    $('dlg-claude').close();
+    if (!keep.length) { answered(id, 'Applied none of the changes.'); render(); return; }
+    const texts = keep.map((op) => opText(trip, op));
+    commit(trip, keep.length === 1 ? 'Claude\u2019s change applied.' : keep.length + ' of Claude\u2019s changes applied.', () => applyOps(trip, keep));
+    answered(id, 'Applied: ' + texts.join('; ') + (left.length ? '. Not applied: ' + left.join('; ') : '') + '.');
+  }
+  function rejectReview() {
+    if (!cl) return;
+    $('dlg-claude').close();
+    answered(cl.id, 'Turned down.');
+    showToast('Turned down. Claude will see that.');
+    render();
+  }
+  function replyReview() {
+    if (!cl) return;
+    const trip = cl.s.tripId ? tripById(cl.s.tripId) : null;
+    $('dlg-claude').close();
+    openAsk('reply', trip, cl.id);
+  }
 
   /* ---------- maps ---------- */
   const maps = {};
@@ -497,6 +768,7 @@
     box.append(mk('h2', 'view-h', 'Your trips'));
     box.append(mk('p', 'lede', 'Plan each day as a list of stops, then tick them off as you go.'));
     box.append(syncLine());
+    const cb = claudeBox(null); if (cb) box.append(cb);
     const sorted = trips.slice().sort((a, b) => b.start.localeCompare(a.start));
     if (!sorted.length) {
       const e = mk('div', 'empty'); e.append(mk('h2', '', 'No trips yet'), mk('p', '', 'Start one, or load the Chicago trip to try things out.'));
@@ -522,6 +794,7 @@
     });
     box.append(ul);
     box.append(btn('primary wide', '＋ New trip', () => openTripForm(null)));
+    if (canAsk()) box.append(btn('ghost wide', 'Bring in an itinerary', () => openAsk('new', null)));
     const imp = btn('ghost wide', 'Open a trip file', () => $('trip-file').click());
     box.append(imp);
     box.append(mk('p', 'fine', 'Save a copy on a trip page writes a file you can keep as a backup or open on any phone.'));
@@ -566,10 +839,12 @@
     const acts = mk('div', 'trip-acts');
     const ti = todayIndex(trip);
     acts.append(btn('btn-sm', ti >= 0 ? 'Today' : 'Day by day', () => { location.hash = '#/trip/' + encodeURIComponent(trip.id) + '/day/' + Math.max(ti, 0); }));
+    if (canAsk()) acts.append(btn('btn-sm ghost', 'Ask Claude', () => openAsk('change', trip)));
     acts.append(btn('btn-sm ghost', 'Edit trip', () => openTripForm(trip)));
     acts.append(btn('btn-sm ghost', 'More', () => openTripMore(trip), 'More options for this trip'));
     head.append(acts, syncLine());
     box.append(head);
+    const cb = claudeBox(trip); if (cb) box.append(cb);
 
     trip.days.forEach((day, di) => {
       const sec = mk('section', 'day');
@@ -1009,6 +1284,13 @@
     $('dlg-stop').addEventListener('close', () => dropMap('edit'));
     $('sg-apply').addEventListener('click', applySuggestions);
     $('sg-from').addEventListener('change', () => { if (sg && sg.rerun && $('sg-from').value) drawSuggestions(sg.rerun()); });
+    $('ask-send').addEventListener('click', sendAsk);
+    $('ask-file-btn').addEventListener('click', () => $('ask-file').click());
+    $('ask-file').addEventListener('change', () => { const f = $('ask-file').files[0]; $('ask-file').value = ''; if (f) pickAskFile(f); });
+    $('ask-file-clear').addEventListener('click', () => setAskFile(null));
+    $('cl-apply').addEventListener('click', applyReview);
+    $('cl-reject').addEventListener('click', rejectReview);
+    $('cl-reply').addEventListener('click', replyReview);
     $('trip-file').addEventListener('change', () => { const f = $('trip-file').files[0]; $('trip-file').value = ''; if (f) importTrip(f); });
     // A day view left open re-times itself as the clock moves on.
     setInterval(() => { if (cur.page === 'day' && !document.hidden && !$('main').querySelector(':focus') && !document.querySelector('dialog[open]')) { const t = tripById(cur.id); if (t && dayDate(t, cur.day) === todayISO()) render(); } }, 60000);
@@ -1021,5 +1303,5 @@
   setInterval(() => { if (tripsVisible() && !document.hidden) runSync(); else drawSync(); }, 60000);
   syncSoon(3000);
 
-  window.TPTrips = { route, backHash, _test: { schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, sync } };
+  window.TPTrips = { route, backHash, _test: { schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
 })();

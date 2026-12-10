@@ -8,6 +8,11 @@
 // PRIVATE repository, so itineraries never become public. Saving sends the version the phone last saw; if the
 // other phone saved in between, the Worker answers with the newer copy instead, and the phone merges the two.
 //
+// Asking Claude about trips (ops "ask.send", "ask.list", "ask.get", "ask.done", and an "upload" for a document)
+// uses the same private repository: a request becomes an issue labelled "trip-request" (with any document stored
+// under inbox/), Claude answers with suggestions/<issue number>.json, and the app shows that for you to approve.
+// Claude never changes a trip itself.
+//
 // Secrets on the Worker (Settings > Variables and Secrets):
 //   GITHUB_TOKEN  fine-grained GitHub token for this one repository, permission "Issues: Read and write" only
 //   FAMILY_CODE   any phrase you choose; the app sends it with every request so strangers cannot use the relay
@@ -22,6 +27,10 @@ const MAX_ITINERARY_TEXT = 20000; // an imported itinerary can run much longer t
 const TRIPS_REPO = 'fijsurge/travel-podcasts-trips'; // private
 const MAX_TRIP = 400000;     // bytes of one trip file
 const TRIP_ID = /^[a-z0-9]{6,40}$/i;
+const ASK_LABEL = 'trip-request';
+const MAX_ASKS_OPEN = 10;
+const MAX_UPLOAD_B64 = 6 * 1024 * 1024; // about 4.5 MB of file; photos are shrunk on the phone first
+const UPLOAD_TYPES = /^(application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|application\/vnd\.oasis\.opendocument\.text|application\/rtf|text\/(plain|markdown|rtf|html|csv)|image\/(jpeg|png|webp|gif|heic|heif))$/;
 
 // Only ever fetches a Google Doc's own plain-text export -- never an arbitrary URL the app happens to send.
 function docExportUrl(link) {
@@ -148,6 +157,100 @@ async function trips(env, data) {
   return reply({ ok: false, error: 'Unknown trips request.' }, 400);
 }
 
+/* ---------- asking Claude: issues and suggestion files in the private repository ---------- */
+const filePath = (p) => '/repos/' + TRIPS_REPO + '/contents/' + p;
+// A document arrives as "TPUPLOAD {json}\n<base64>": the file is passed on to GitHub without being parsed here,
+// which keeps a large upload inside the free plan's time limit.
+async function upload(env, raw) {
+  if (!env.TRIPS_TOKEN) return reply({ ok: false, error: 'The relay has no TRIPS_TOKEN secret yet.' }, 501);
+  const nl = raw.indexOf('\n');
+  let meta;
+  try { meta = JSON.parse(raw.slice(9, nl)); } catch (e) { return reply({ ok: false, error: 'The upload was not readable.' }, 400); }
+  const b64 = raw.slice(nl + 1);
+  if (!b64 || b64.length > MAX_UPLOAD_B64) return reply({ ok: false, error: 'That file is too large (about 4 MB at most).' }, 413);
+  const type = String(meta.type || '');
+  if (!UPLOAD_TYPES.test(type)) return reply({ ok: false, error: 'Send a PDF, a Word or text document, or a photo.' }, 415);
+  const safe = String(meta.name || 'document').normalize('NFKD').replace(/[^\w.\-]+/g, '-').replace(/^-+|-+$/g, '').slice(-60) || 'document';
+  const path = 'inbox/' + new Date().toISOString().slice(0, 10) + '-' + Math.random().toString(36).slice(2, 8) + '-' + safe;
+  const r = await gh(env, filePath(path), { method: 'PUT', body: '{"message":' + JSON.stringify('Document for a trip request: ' + safe) + ',"branch":"main","content":"' + b64.replace(/[^A-Za-z0-9+/=]/g, '') + '"}' }, env.TRIPS_TOKEN);
+  if (!r.ok) return reply({ ok: false, error: 'GitHub refused the document (' + r.status + ').' }, 502);
+  return reply({ ok: true, path }, 200);
+}
+async function asks(env, data) {
+  if (!env.TRIPS_TOKEN) return reply({ ok: false, error: 'The relay has no TRIPS_TOKEN secret yet.' }, 501);
+  if (data.op === 'ask.list') {
+    const [iss, dir] = await Promise.all([
+      gh(env, '/repos/' + TRIPS_REPO + '/issues?labels=' + ASK_LABEL + '&state=open&per_page=30', null, env.TRIPS_TOKEN),
+      gh(env, filePath('suggestions') + '?ref=main', null, env.TRIPS_TOKEN),
+    ]);
+    if (!iss.ok) return reply({ ok: false, error: 'GitHub did not list the requests (' + iss.status + ').' }, 502);
+    const pending = (await iss.json()).filter((i) => !i.pull_request).map((i) => {
+      const m = String(i.body || '').match(/^Trip id: (\S+)/m);
+      return { number: i.number, title: String(i.title).replace(/^Trip request:\s*/, ''), at: i.created_at, tripId: m ? m[1] : null };
+    });
+    const suggestions = dir.ok ? (await dir.json()).filter((f) => f.type === 'file' && /^\d+\.json$/.test(f.name)).map((f) => ({ id: f.name.replace(/\.json$/, ''), sha: f.sha })) : [];
+    return reply({ ok: true, pending, suggestions }, 200);
+  }
+  const id = String(data.id || '');
+  if (data.op === 'ask.get') {
+    if (!/^\d{1,9}$/.test(id)) return reply({ ok: false, error: 'That is not a suggestion.' }, 400);
+    const r = await gh(env, filePath('suggestions/' + id + '.json') + '?ref=main', null, env.TRIPS_TOKEN);
+    if (r.status === 404) return reply({ ok: false, missing: true, error: 'That suggestion is gone.' }, 404);
+    if (!r.ok) return reply({ ok: false, error: 'GitHub answered ' + r.status + '.' }, 502);
+    const f = await r.json();
+    let suggestion;
+    try { suggestion = JSON.parse(fromB64(f.content)); } catch (e) { return reply({ ok: false, error: 'Claude\u2019s suggestion could not be read.' }, 502); }
+    return reply({ ok: true, suggestion, sha: f.sha }, 200);
+  }
+  if (data.op === 'ask.done') { // approved, turned down or replaced: note it on the request (Claude learns from these), then clear the file
+    if (!/^\d{1,9}$/.test(id)) return reply({ ok: false, error: 'That is not a suggestion.' }, 400);
+    const note = String(data.note || '').replace(/\r/g, '').slice(0, 1500);
+    const r = await gh(env, filePath('suggestions/' + id + '.json') + '?ref=main', null, env.TRIPS_TOKEN);
+    if (r.ok) {
+      const f = await r.json();
+      await gh(env, filePath('suggestions/' + id + '.json'), { method: 'DELETE', body: JSON.stringify({ message: 'Suggestion ' + id + ' answered', sha: f.sha, branch: 'main' }) }, env.TRIPS_TOKEN);
+    }
+    if (note) await gh(env, '/repos/' + TRIPS_REPO + '/issues/' + id + '/comments', { method: 'POST', body: JSON.stringify({ body: 'From the app: ' + note }) }, env.TRIPS_TOKEN);
+    return reply({ ok: true }, 200);
+  }
+  if (data.op === 'ask.send') {
+    const kind = ['new', 'change', 'reply'].includes(data.kind) ? data.kind : 'new';
+    let text = String(data.text || '').replace(/\r/g, '').trim();
+    if (text.length > MAX_ITINERARY_TEXT) return reply({ ok: false, error: 'That is too long to send (about 20,000 characters at most).' }, 413);
+    const tripId = data.tripId && TRIP_ID.test(String(data.tripId)) ? String(data.tripId) : '';
+    const file = data.file && /^inbox\/[\w.\-]+$/.test(String(data.file)) ? String(data.file) : '';
+    let docText = '';
+    if (data.docUrl) {
+      const doc = await fetchDoc(data.docUrl);
+      if (!doc.ok) return reply({ ok: false, error: doc.error }, 400);
+      docText = doc.text;
+    }
+    if (!text && !file && !docText) return reply({ ok: false, error: 'Paste some text, add a document, or give a Google Doc link.' }, 400);
+    const open = await gh(env, '/repos/' + TRIPS_REPO + '/issues?labels=' + ASK_LABEL + '&state=open&per_page=' + (MAX_ASKS_OPEN + 1), null, env.TRIPS_TOKEN);
+    if (!open.ok) return reply({ ok: false, error: 'The trips key cannot reach the private repository (' + open.status + ').' }, 502);
+    if ((await open.json()).length >= MAX_ASKS_OPEN) return reply({ ok: false, error: 'There are already ' + MAX_ASKS_OPEN + ' requests waiting for Claude. Try again once some are answered.' }, 429);
+    const one = (v, n) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, n);
+    const lines = [
+      'Kind: ' + (kind === 'new' ? 'new trip' : kind === 'change' ? 'change to a trip' : 'reply'),
+      tripId ? 'Trip id: ' + tripId : null,
+      data.tripName ? 'Trip name: ' + one(data.tripName, 60) : null,
+      data.replyTo && /^\d{1,9}$/.test(String(data.replyTo)) ? 'Reply to: #' + data.replyTo : null,
+      data.from ? 'Sent from: ' + one(data.from, 30) : null,
+      file ? 'Document: ' + file : null,
+      data.docUrl ? 'Google Doc: ' + one(data.docUrl, 300) : null,
+      '',
+      text ? 'Message:\n\n' + text : null,
+      docText ? '\nGoogle Doc text (fetched by the relay):\n\n' + docText : null,
+    ].filter((x) => x != null);
+    const title = 'Trip request: ' + (one(data.title, 80) || (kind === 'new' ? 'a new trip' : 'a change'));
+    const made = await gh(env, '/repos/' + TRIPS_REPO + '/issues', { method: 'POST', body: JSON.stringify({ title, body: lines.join('\n'), labels: [ASK_LABEL] }) }, env.TRIPS_TOKEN);
+    if (!made.ok) return reply({ ok: false, error: 'GitHub refused the request (' + made.status + '). The trips key needs Issues: Read and write.' }, 502);
+    const issue = await made.json();
+    return reply({ ok: true, number: issue.number }, 200);
+  }
+  return reply({ ok: false, error: 'Unknown request.' }, 400);
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return reply(null, 204);
@@ -158,10 +261,13 @@ export default {
     if (!env.GITHUB_TOKEN || !env.FAMILY_CODE) return reply({ ok: false, error: 'The relay is not finished: GITHUB_TOKEN and FAMILY_CODE must both be set as secrets.' }, 500);
     if (!same(req.headers.get('X-Family-Code'), env.FAMILY_CODE)) return reply({ ok: false, error: 'The family code is wrong.' }, 401);
 
-    let data;
-    try { data = await req.json(); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
-    if (data && data.ping) return reply({ ok: true, message: 'Connected.', feedback: true, trips: !!env.TRIPS_TOKEN }, 200);
+    let data, raw;
+    try { raw = await req.text(); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
+    if (raw.startsWith('TPUPLOAD ')) return upload(env, raw);
+    try { data = JSON.parse(raw); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
+    if (data && data.ping) return reply({ ok: true, message: 'Connected.', feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN }, 200);
     if (data && typeof data.op === 'string' && data.op.startsWith('trips.')) return trips(env, data);
+    if (data && typeof data.op === 'string' && data.op.startsWith('ask.')) return asks(env, data);
 
     const feedback = !!(data && data.kind === 'feedback');
     const itinerary = !!(data && data.kind === 'itinerary');
