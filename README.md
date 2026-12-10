@@ -24,6 +24,8 @@ time or just "morning/afternoon/evening", a length, a map pin, and a **Fixed** m
   phone. **More > Save a copy** writes a backup file that **Open a trip file** reads on any phone.
 - **Bring in an itinerary** / **Ask Claude:** paste text, add a PDF, Word file or photo, or give a Google Doc link.
   Claude answers with a new trip or a list of changes for you to approve (needs the relay; see relay/README.md).
+- **Listen:** a stop within about 150 m of a walking-tour stop (or with its name, nearby) gets a Listen button that opens
+  that chapter; the trip page lists the episodes that cover its stops.
 - Place search uses OpenStreetMap data (Photon, then Nominatim), only when you tap Find; a Google Maps link helps with places they don't list.
 
 ## Add an episode

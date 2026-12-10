@@ -696,6 +696,58 @@
     openAsk('reply', trip, cl.id);
   }
 
+  /* ---------- episodes: walking-tour chapters at a trip's stops ----------
+   * A stop gets a Listen button when a walking-tour episode has a stop within NEAR_M of it, or, for a stop with no
+   * pin, one with the same name in the same area. Listen opens the player at that chapter. */
+  const NEAR_M = 150;
+  let epIndex = { src: null, list: [] };
+  function episodeStops() {
+    const eps = T.episodes ? T.episodes() : [];
+    if (epIndex.src !== eps) {
+      const list = [];
+      eps.forEach((e) => { if (Array.isArray(e.chapters)) { try { T.stopsOf(e).forEach((st) => { if (isFinite(st.lat) && isFinite(st.lon)) list.push({ ep: e, st }); }); } catch (err) { /* odd episode */ } } });
+      epIndex = { src: eps, list };
+    }
+    return epIndex.list;
+  }
+  const plain = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/\b(the|de|la|le|het|of)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+  function listenFor(trip, s) {
+    if (s.kind === 'travel') return null;
+    const all = episodeStops(); if (!all.length) return null;
+    let best = null, bestD = Infinity;
+    if (hasLoc(s)) all.forEach((x) => { const d = metres(s, x.st); if (d < NEAR_M && d < bestD) { best = x; bestD = d; } });
+    if (best) return best;
+    const n = plain(s.name);
+    if (n.length < 6) return null;
+    const anchor = hasLoc(s) ? s : trip.days.flatMap((d) => d.stops).find(hasLoc);
+    const reach = hasLoc(s) ? 3000 : 30000;
+    return all.find((x) => { const m = plain(x.st.name); return m.length >= 6 && (n.includes(m) || m.includes(n)) && (!anchor || metres(anchor, x.st) < reach); }) || null;
+  }
+  const listenHash = (x) => '#/e/' + encodeURIComponent(x.ep.id) + '?ch=' + x.st.ch + '&play=1';
+  function listenBtn(x) {
+    const b = btn('btn-sm ghost listen', '', () => { location.hash = listenHash(x); }, 'Listen to ' + x.st.name + ' in ' + x.ep.title);
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg><span>Listen</span>';
+    return b;
+  }
+  // Every episode that covers at least one stop of the trip, with how many.
+  function tripEpisodes(trip) {
+    const by = new Map();
+    trip.days.forEach((d) => d.stops.forEach((s) => { const x = listenFor(trip, s); if (x) { const e = by.get(x.ep.id) || { ep: x.ep, n: 0 }; e.n++; by.set(x.ep.id, e); } }));
+    return [...by.values()].sort((a, b) => b.n - a.n);
+  }
+  function episodesBox(trip) {
+    const list = tripEpisodes(trip);
+    if (!list.length) return null;
+    const sec = mk('section', 'trip-eps');
+    sec.append(mk('h3', '', 'Episodes for this trip'));
+    list.forEach(({ ep, n }) => {
+      const b = btn('trip-ep', '', () => { location.hash = '#/e/' + encodeURIComponent(ep.id); });
+      b.append(mk('strong', '', ep.title), mk('small', '', (ep.minutes ? ep.minutes + ' min · ' : '') + 'covers ' + n + (n === 1 ? ' of your stops' : ' of your stops')));
+      sec.append(b);
+    });
+    return sec;
+  }
+
   /* ---------- maps ---------- */
   const maps = {};
   function dropMap(key) { document.body.classList.remove('map-open'); if (maps[key]) { try { maps[key].remove(); } catch (e) { /* gone */ } delete maps[key]; } }
@@ -865,6 +917,7 @@
     head.append(acts, syncLine());
     box.append(head);
     const cb = claudeBox(trip); if (cb) box.append(cb);
+    const eb = episodesBox(trip); if (eb) box.append(eb);
 
     trip.days.forEach((day, di) => {
       const sec = mk('section', 'day');
@@ -882,7 +935,7 @@
         const s = row.s;
         const li = mk('li', 'stop-row' + (s.status !== 'todo' ? ' ' + s.status : '') + (s.fixed ? ' fixed' : ''));
         const main = mk('button', 'st-main'); main.type = 'button';
-        main.append(mk('span', 'st-name', s.name), mk('small', '', (s.status === 'done' ? 'Visited · ' : s.status === 'skipped' ? 'Skipped · ' : '') + stopMeta(s)));
+        main.append(mk('span', 'st-name', s.name), mk('small', '', (s.status === 'done' ? 'Visited · ' : s.status === 'skipped' ? 'Skipped · ' : '') + stopMeta(s) + (listenFor(trip, s) ? ' · Episode' : '')));
         main.addEventListener('click', () => openStopForm(trip, di, s));
         const mv = mk('div', 'st-move');
         const up = btn('icon-btn', '', () => moveStop(trip, di, k, -1), 'Move ' + s.name + ' earlier');
@@ -948,9 +1001,11 @@
       else if (r) when = (s.time || s.part ? '' : 'About ') + clock(r.start) + (r.late ? ', about ' + r.late + ' min late' : '');
       mid.append(name, mk('small', r && r.late ? 'late' : '', when + ' · ' + stopMeta(s)));
       if (s.notes) mid.append(mk('small', 'tr-notes', s.notes));
-      if (s.status === 'skipped' && !s.fixed) {
+      const lis = listenFor(trip, s);
+      if ((s.status === 'skipped' && !s.fixed) || lis) {
         const row = mk('div', 'tr-acts');
-        row.append(btn('btn-sm', 'Fit it back in', () => openFit(trip, di, s)));
+        if (s.status === 'skipped' && !s.fixed) row.append(btn('btn-sm', 'Fit it back in', () => openFit(trip, di, s)));
+        if (lis) { row.append(listenBtn(lis)); row.append(mk('small', 'tr-ep', lis.ep.title)); }
         mid.append(row);
       }
       const more = btn('icon-btn tr-more', '', () => openStopActs(trip, di, s), 'Options for ' + s.name);
@@ -1035,6 +1090,8 @@
     if (s.status !== 'todo') opt('Put back on the list', '', () => setStatus(trip, s, 'todo'));
     if (s.status !== 'skipped') opt('Skip it', 'You can fit it back in later', () => setStatus(trip, s, 'skipped'));
     if (s.status !== 'done' && !s.fixed) opt('Find a better time for it', 'Today or later in the trip', () => openFit(trip, di, s));
+    const lis = listenFor(trip, s);
+    if (lis) opt('Listen: ' + lis.st.name, lis.ep.title, () => { location.hash = listenHash(lis); });
     const a = mk('a', 'opt'); a.href = dirUrl(s); a.target = '_blank'; a.rel = 'noopener'; a.append(mk('span', '', 'Directions'), mk('small', '', 'Opens Google Maps, walking'));
     box.append(a);
     opt('Edit details', '', () => openStopForm(trip, di, s));
@@ -1348,9 +1405,10 @@
   // Keep in step: soon after opening, when the connection comes back, when the app comes to the front, and every
   // minute while a Trips page is on screen.
   window.addEventListener('online', () => syncSoon(500));
+  window.addEventListener('tp-library', () => { if (tripsVisible() && !dialogOpen() && cur.page !== 'list') render(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) syncSoon(500); });
   setInterval(() => { if (tripsVisible() && !document.hidden) runSync(); else drawSync(); }, 60000);
   syncSoon(3000);
 
-  window.TPTrips = { route, backHash, _test: { schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
+  window.TPTrips = { route, backHash, _test: { listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
 })();

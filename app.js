@@ -164,6 +164,7 @@
     searchIdx = null;
     // first run on this phone: everything already here counts as seen, so only later arrivals are marked New
     if (store.get('tp.seen', null) === null && shipped.length) store.set('tp.seen', shipped.map((x) => x.id));
+    window.dispatchEvent(new Event('tp-library')); // the Trips pages link stops to episodes
   }
   const seenSet = () => new Set(store.get('tp.seen', []) || []);
   const isNew = (e) => !e.user && !seenSet().has(e.id);
@@ -2630,6 +2631,7 @@
     $('as-wrap').hidden = !(v === 'home' || v === 'library');
     const active = isTab ? v : v === 'playlist' ? 'library' : v === 'trip' ? 'trips' : null;
     document.querySelectorAll('#tabbar a').forEach((a) => { if (a.dataset.tab === active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    if (v === 'trip') lastTab = location.hash; // Back from an episode opened with Listen returns to that trip or day
     if (isTab) { lastTab = TAB_HASH[v]; $('title').textContent = TITLES[v]; document.title = v === 'home' ? 'The P&P Travels' : TITLES[v] + ' \u00b7 Travel Podcasts'; }
     window.scrollTo({ top: 0 });
     updateMini();
@@ -3147,7 +3149,7 @@
   /* ---------- start up ---------- */
   async function init() {
     // The trip planner (trips.js) uses these; it loads after this file.
-    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady };
+    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, episodes: () => library, stopsOf };
     wire(); buildSpeedButtons(); bindMediaKeys();
     if (synth) {
       loadVoices();

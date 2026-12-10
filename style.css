@@ -674,3 +674,12 @@ body.has-mini .undo-bar { bottom: calc(env(safe-area-inset-bottom) + var(--tab-h
 .day-map.full .map-big { top: calc(env(safe-area-inset-top) + 10px); }
 body.map-open { overflow: hidden; }
 .sf-gmaps { padding: 6px 2px; }
+/* episodes at trip stops */
+.listen { display: inline-flex; align-items: center; gap: 6px; }
+.listen svg { width: 16px; height: 16px; fill: currentColor; }
+.tr-acts .tr-ep { color: var(--muted); font-size: .8rem; flex: 1 1 8rem; min-width: 0; }
+.trip-eps { display: grid; gap: 6px; margin: 4px 0 10px; }
+.trip-eps h3 { margin: 6px 0 2px; font: 400 1.1rem var(--serif); }
+.trip-ep { display: grid; gap: 2px; width: 100%; text-align: left; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; cursor: pointer; }
+.trip-ep small { color: var(--muted); font-size: .84rem; }
+.tr-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
