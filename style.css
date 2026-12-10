@@ -626,7 +626,11 @@ dialog.map-full[open] { display: flex; flex-direction: column; }
 .tr-more svg { fill: currentColor; stroke: none; }
 .sf-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .sf-search { display: flex; gap: 8px; align-items: center; }
-.sf-search input { flex: 1; min-width: 0; }
+.sf-q-wrap { position: relative; flex: 1; min-width: 0; display: flex; }
+.sf-search input { flex: 1; min-width: 0; padding-right: 40px; }
+.sf-q-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 1.4rem; line-height: 1; cursor: pointer; }
+.sf-q-wrap input:placeholder-shown + .sf-q-clear { display: none; }
+.sf-q-clear:hover { background: var(--line); color: var(--ink); }
 .sf-results { margin-top: 8px; }
 .sf-map { position: relative; height: 220px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); margin-top: 8px; background: var(--bg); }
 .sg-item label { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }

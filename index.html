@@ -541,7 +541,10 @@
     <label class="field check"><input type="checkbox" id="sf-fixed"> Fixed: a booking or departure that can't move</label>
     <h3 class="sec">Where</h3>
     <div class="sf-search">
-      <input id="sf-q" type="text" placeholder="Search, or paste a Google Maps link" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <span class="sf-q-wrap">
+        <input id="sf-q" type="text" placeholder="Search, or paste a Google Maps link" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+        <button class="sf-q-clear" id="sf-q-clear" type="button" aria-label="Clear the search">&times;</button>
+      </span>
       <button class="btn-sm" id="sf-find" type="button">Find</button>
     </div>
     <ul class="sf-results" id="sf-results"></ul>

@@ -1065,17 +1065,19 @@
     const ti = todayIndex(trip);
     acts.append(btn('btn-sm', ti >= 0 ? 'Today' : 'Day by day', () => { location.hash = '#/trip/' + encodeURIComponent(trip.id) + '/day/' + Math.max(ti, 0); }));
     if (canAsk()) acts.append(btn('btn-sm ghost', 'Ask Claude', () => openAsk('change', trip)));
+    if (canCheck()) {
+      const waiting = checkWaiting(trip);
+      const cb = btn('btn-sm ghost', waiting ? 'Checking places\u2026' : 'Check places', async () => { if (await askCheck(trip, false)) { showToast('Claude is checking the places. It takes a few minutes.'); render(); } }, 'Ask Claude to check the places are open');
+      cb.disabled = waiting; acts.append(cb);
+    }
     acts.append(btn('btn-sm ghost', 'Edit trip', () => openTripForm(trip)));
     acts.append(btn('btn-sm ghost', 'More', () => openTripMore(trip), 'More options for this trip'));
     head.append(acts, syncLine());
     box.append(head);
     const cb = claudeBox(trip); if (cb) box.append(cb);
-    if (canCheck()) {
-      const line = mk('p', 'fine check-line');
+    if (canCheck() && (trip.checked || checkWaiting(trip))) {
       const closed = trip.days.flatMap((d) => d.stops).filter((x) => x.check && x.check.status === 'closed').length;
-      line.append(document.createTextNode(checkWaiting(trip) ? 'Claude is checking that the places are open\u2026 ' : trip.checked ? 'Places checked ' + shortDate(trip.checked) + (closed ? ': ' + closed + ' closed. ' : '. ') : 'Places not checked yet. '));
-      if (!checkWaiting(trip)) line.append(btn('linkish', trip.checked ? 'Check again' : 'Check that they are open', async () => { if (await askCheck(trip, false)) { showToast('Claude is checking the places. It takes a few minutes.'); render(); } }));
-      box.append(line);
+      box.append(mk('p', 'fine check-line', checkWaiting(trip) ? 'Claude is checking that the places are open. It takes a few minutes.' : 'Places checked ' + shortDate(trip.checked) + (closed ? ': ' + closed + (closed === 1 ? ' is' : ' are') + ' closed.' : '.')));
     }
     const eb = episodesBox(trip); if (eb) box.append(eb);
 
@@ -1623,6 +1625,7 @@
     $('sf-save').addEventListener('click', saveStopForm);
     $('sf-del').addEventListener('click', deleteStop);
     $('sf-find').addEventListener('click', findPlace);
+    $('sf-q-clear').addEventListener('click', () => { $('sf-q').value = ''; $('sf-results').textContent = ''; $('sf-q').focus(); });
     $('sf-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); findPlace(); } });
     $('sf-clear-loc').addEventListener('click', () => { sf.lat = null; sf.lon = null; syncWhere(); placePin(); });
     $('sf-time').addEventListener('input', () => { if ($('sf-time').value) $('sf-part').value = ''; });

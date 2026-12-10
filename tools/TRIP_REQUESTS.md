@@ -130,19 +130,45 @@ plan it was.
   Don't invent stops the itinerary doesn't have, unless asked to fill gaps.
 
 ### Checking places
-For `Kind: check the places`, and for every place in a new trip, look up each stop that isn't `travel` or lodging:
-- **Closed for good?** Search the web for the place's name and town, and look at its own site, Google or Tripadvisor
-  listings marked "permanently closed", and recent news. A pub or restaurant with no recent reviews or posts is
-  `unsure`, not `open`.
-- **Open when they'll be there?** Its hours on that stop's date, including holiday closures (Christmas, St Stephen's
-  Day, New Year's Day). If it is shut that day, say so in `note` and treat it like a closed place.
-- **Booking?** Set `book` if it needs one, and give `url`.
+For `Kind: check the places`, and for every place in a new trip, check each stop that isn't `travel`, lodging or a
+meal at the hotel. **Do the work place by place. Take your time: a check is worth more than a fast answer.** A check
+of 50 places takes well over 100 searches and page reads. Never fill in places you have not looked up, and never write
+the same stock sentence for many places.
 
-Write the results as `checks`, one per stop you looked at:
+For each place:
+1. Run a `WebSearch` for its name and town, such as `"Brady's Clockhouse" Maynooth`. Several searches can run at
+   once.
+2. Open its own website, or its Facebook or Instagram page, or a listing page from the results, with `WebFetch`, and
+   read the opening hours there. For a pub or restaurant, also look for recent signs of life: reviews or posts from
+   the last few months.
+3. Look for any sign that it has closed: "permanently closed", "closed for good", a new name at the address, or a
+   news story.
+4. If it is still unclear, run another `WebSearch` with `"mode": "extended"`.
+
+Then decide its `status`:
+- `open`: it is still trading (recent reviews or posts, a working website, regular hours listed). Put its usual hours
+  on the stop's weekday in `hours`, for example `"12:30 to 23:30"`. If its hours for a holiday (24 to 26 Dec,
+  31 Dec, 1 Jan) are not published, it is still `open`. Say so in `note`: "Christmas hours not published; ring
+  ahead for 26 Dec."
+- `closed`: it has closed for good, or it is known to be shut on that stop's date (for example a winter closure, or
+  closed on Christmas Day). Say which in `note`.
+- `unsure`: only when, after all the steps above, you still cannot tell whether it is trading at all: no website, no
+  reviews in the last year, conflicting reports. In `note`, say what you found ("last review March 2025, Facebook
+  silent since 2024").
+
+Also give `url`, the place's own site or booking page, and `book` where it applies.
+
+Write the results as `checks`, one for each stop you looked at:
 `"checks": [{"stopId": "…", "status": "open", "hours": "12:00 to 23:30", "note": "", "url": "https://…", "book": "recommended"}]`.
-For each place that is closed, or shut on the day, also add ops: a `remove` (or `skip`) for it and an `add` of a
-nearby alternative like it, with its `url`, `where`, `lat`/`lon` and its own `check`. In `summary` say how many places
-were checked and what needs a look. A request marked "Asked by: the automatic check" works the same way.
+
+For each place that is `closed`, also add two ops:
+- a `remove` (or a `skip`) for it;
+- an `add` of a nearby alternative like it, which you have checked the same way. Give the alternative its `url`,
+  `where`, `lat`/`lon` and its own `check`.
+
+In `summary`, say how many places you checked, which are closed, and which need a call.
+
+A request marked "Asked by: the automatic check" works the same way.
 
 ### Ops (changes to an existing trip)
 Each op has `text` (what changes, for example "Add Pastéis de Belém after Belém Tower") and `why` (one short reason).
