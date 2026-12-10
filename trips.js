@@ -396,7 +396,7 @@
   // Can this phone share? Needs the relay set up, and a relay new enough to keep trips (it says so when pinged).
   async function canSync() {
     if (!T.relayReady()) return false;
-    if (sync.can == null || (sync.can === false && Date.now() - (sync.canAt || 0) > 600000)) {
+    if (sync.can == null || Date.now() - (sync.canAt || 0) > 600000) { // asked again every 10 min, so a relay update shows without restarting the app
       try {
         const r = await T.relayPost({ ping: true });
         sync.can = !!(r.ok && r.data && r.data.trips); sync.canAt = Date.now();
