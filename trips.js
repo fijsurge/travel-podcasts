@@ -698,7 +698,7 @@
 
   /* ---------- maps ---------- */
   const maps = {};
-  function dropMap(key) { if (maps[key]) { try { maps[key].remove(); } catch (e) { /* gone */ } delete maps[key]; } }
+  function dropMap(key) { document.body.classList.remove('map-open'); if (maps[key]) { try { maps[key].remove(); } catch (e) { /* gone */ } delete maps[key]; } }
   async function drawDayMap(box, stops, key, onPin) {
     dropMap(key);
     const pts = stops.filter(hasLoc);
@@ -708,9 +708,23 @@
       const L = await T.loadLeaflet();
       if (!box.isConnected) return;
       box.textContent = '';
-      const m = L.map(box, { zoomControl: false, attributionControl: true, zoomSnap: 0.25 });
+      const m = L.map(box, { zoomControl: true, attributionControl: true, zoomSnap: 0.25 });
       maps[key] = m;
-      L.tileLayer(T.OSM_TILES, { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(m);
+      // On a phone the small map lets one finger scroll the page past it; "Full screen" gives it the whole screen to
+      // pan and zoom freely.
+      const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+      const big = mk('button', 'map-big', 'Full screen'); big.type = 'button';
+      const setBig = (on) => {
+        box.classList.toggle('full', on); document.body.classList.toggle('map-open', on);
+        big.textContent = on ? 'Close map' : 'Full screen';
+        if (touch) { if (on) m.dragging.enable(); else m.dragging.disable(); }
+        setTimeout(() => { if (maps[key] === m) fit(); }, 60); // keep the day's stops in view at the new size
+      };
+      big.addEventListener('click', (e) => { e.stopPropagation(); setBig(!box.classList.contains('full')); });
+      L.DomEvent.disableClickPropagation(big);
+      box.append(big);
+      box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.classList.contains('full')) setBig(false); });
+      L.tileLayer(T.OSM_TILES, { maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(m);
       L.polyline(pts.map((s) => [s.lat, s.lon]), { color: '#f0b93b', weight: 4, opacity: 0.9, dashArray: '2 9', lineCap: 'round' }).addTo(m);
       stops.forEach((s, k) => {
         if (!hasLoc(s)) return;
@@ -720,7 +734,7 @@
       });
       const fit = () => { if (maps[key] !== m) return; m.invalidateSize(); m.fitBounds(L.latLngBounds(pts.map((s) => [s.lat, s.lon])), { padding: [36, 36], maxZoom: 16 }); };
       fit(); setTimeout(fit, 200);
-      if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) m.dragging.disable();
+      if (touch) m.dragging.disable();
     } catch (err) {
       box.classList.add('offline');
       box.textContent = 'The map needs a connection the first time. Everything else here works offline.';
@@ -1148,7 +1162,7 @@
       box.classList.remove('offline'); box.textContent = '';
       const m = L.map(box, { zoomControl: true, attributionControl: true, zoomSnap: 0.25 });
       maps.edit = m;
-      L.tileLayer(T.OSM_TILES, { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(m);
+      L.tileLayer(T.OSM_TILES, { maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(m);
       const others = sf.trip.days[sf.di].stops.filter((x) => hasLoc(x) && (!sf.stop || x.id !== sf.stop.id));
       others.forEach((x) => L.circleMarker([x.lat, x.lon], { radius: 6, color: '#51646e', weight: 2, fillOpacity: 0.4 }).addTo(m).bindTooltip(x.name));
       m.on('click', (ev) => { setLoc(ev.latlng.lat, ev.latlng.lng); });
@@ -1182,38 +1196,67 @@
     const lat = parseFloat(m[1]), lon = parseFloat(m[2]);
     return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
   }
+  // Place search: Photon first (OpenStreetMap data, good at shop and restaurant names, forgiving about spelling),
+  // then Nominatim. Both lean towards where this trip is. Neither lists every small place, so a Google Maps search
+  // is offered too: its address, or a long Maps link with "@lat,lon" in it, can be pasted back here.
+  function searchNear() {
+    if (sf.lat != null) return { lat: sf.lat, lon: sf.lon };
+    const near = sf.trip.days.flatMap((d) => d.stops.filter(hasLoc));
+    if (near.length) return { lat: near.reduce((a, x) => a + x.lat, 0) / near.length, lon: near.reduce((a, x) => a + x.lon, 0) / near.length };
+    const m = maps.edit;
+    if (m && m.getZoom() >= 9) { const c = m.getCenter(); return { lat: c.lat, lon: c.lng }; }
+    return null;
+  }
+  async function photon(q, near) {
+    let url = 'https://photon.komoot.io/api/?limit=6&lang=en&q=' + encodeURIComponent(q);
+    if (near) url += '&lat=' + near.lat.toFixed(4) + '&lon=' + near.lon.toFixed(4);
+    const r = await fetch(url);
+    if (!r.ok) return [];
+    return ((await r.json()).features || []).map((f) => {
+      const p = f.properties || {};
+      const street = [p.street, p.housenumber].filter(Boolean).join(' ');
+      const kind = p.osm_value && !/^(yes|house|residential|unclassified)$/.test(p.osm_value) ? p.osm_value.replace(/_/g, ' ') : '';
+      const where = [street, p.district || p.locality, p.city || p.town || p.village, p.country].filter(Boolean).join(', ');
+      return { name: p.name || street || where.split(',')[0], sub: [kind, where].filter(Boolean).join(' · '), full: [p.name, where].filter(Boolean).join(', '), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] };
+    }).filter((x) => x.name && isFinite(x.lat) && isFinite(x.lon));
+  }
+  async function nominatim(q, near) {
+    let url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=' + encodeURIComponent(q);
+    if (near) url += '&viewbox=' + [near.lon - 0.4, near.lat + 0.3, near.lon + 0.4, near.lat - 0.3].map((v) => v.toFixed(4)).join(',');
+    const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
+    const list = r.ok ? await r.json() : [];
+    return list.map((p) => ({ name: p.name || p.display_name.split(',')[0], sub: p.display_name, full: p.display_name, lat: parseFloat(p.lat), lon: parseFloat(p.lon) }));
+  }
   async function findPlace() {
     const q = $('sf-q').value.trim(), out = $('sf-results');
     out.textContent = '';
     if (!q) return;
     const c = parseCoords(q);
     if (c) { setLoc(c.lat, c.lon, true); out.append(mk('li', 'fine', 'Location set from what you pasted.')); return; }
+    if (/maps\.app\.goo\.gl|goo\.gl\/maps/.test(q)) { out.append(mk('li', 'fine', 'That short Google Maps link does not say where the place is. Open it, then copy the address (or the long link from the address bar) and paste that here.')); return; }
     if (!T.online()) { out.append(mk('li', 'fine', 'Searching needs a connection. You can tap the map or paste coordinates instead.')); return; }
     out.append(mk('li', 'fine', 'Searching…'));
-    const near = sf.trip.days.flatMap((d) => d.stops.filter(hasLoc));
-    let url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=' + encodeURIComponent(q);
-    if (near.length) {
-      const la = near.reduce((a, s) => a + s.lat, 0) / near.length, lo = near.reduce((a, s) => a + s.lon, 0) / near.length;
-      url += '&viewbox=' + [lo - 0.4, la + 0.3, lo + 0.4, la - 0.3].map((v) => v.toFixed(4)).join(',');
-    }
-    try {
-      const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
-      const list = r.ok ? await r.json() : [];
-      out.textContent = '';
-      if (!list.length) { out.append(mk('li', 'fine', 'Nothing found. Try adding the city, or tap the map.')); return; }
-      list.forEach((p) => {
-        const li = mk('li', '');
-        const b = btn('opt', '', () => {
-          setLoc(parseFloat(p.lat), parseFloat(p.lon), true);
-          const short = String(p.name || p.display_name.split(',')[0]);
-          if (!$('sf-name').value.trim()) $('sf-name').value = short;
-          $('sf-q').value = p.display_name;
-          out.textContent = '';
-        });
-        b.append(mk('span', '', p.name || p.display_name.split(',')[0]), mk('small', '', p.display_name));
-        li.append(b); out.append(li);
+    const near = searchNear();
+    let list = [];
+    try { list = await photon(q, near); } catch (e) { /* try the other */ }
+    if (!list.length) { try { list = await nominatim(q, near); } catch (e) { /* none */ } }
+    out.textContent = '';
+    list.forEach((p) => {
+      const li = mk('li', '');
+      const b = btn('opt', '', () => {
+        setLoc(p.lat, p.lon, true);
+        if (!$('sf-name').value.trim()) $('sf-name').value = p.name.slice(0, 80);
+        $('sf-q').value = p.full;
+        out.textContent = '';
       });
-    } catch (e) { out.textContent = ''; out.append(mk('li', 'fine', 'The search did not answer. Try again, or tap the map.')); }
+      b.append(mk('span', '', p.name), mk('small', '', p.sub));
+      li.append(b); out.append(li);
+    });
+    const g = mk('a', 'linkish', list.length ? 'Not listed? Look it up on Google Maps' : 'Nothing found here. Look it up on Google Maps');
+    g.href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q) + (near ? '&center=' + near.lat.toFixed(4) + ',' + near.lon.toFixed(4) : '');
+    g.target = '_blank'; g.rel = 'noopener';
+    const li = mk('li', 'fine sf-gmaps'); li.append(g, mk('span', '', ' then paste its street address here and tap Find, or tap the spot on the map.'));
+    out.append(li);
   }
   function saveStopForm() {
     const name = $('sf-name').value.trim();

@@ -668,3 +668,9 @@ body.has-mini .undo-bar { bottom: calc(env(safe-area-inset-bottom) + var(--tab-h
 .sync-note.ok::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--st-ready); margin-right: 6px; vertical-align: 1px; }
 .sync-note.error { color: var(--danger); }
 .trip-head .sync-note { margin-top: 10px; }
+/* day map: full screen to pan and zoom freely */
+.map-big { position: absolute; top: 10px; right: 10px; z-index: 1000; min-height: 36px; padding: 0 12px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: .88rem; font-weight: 650; box-shadow: 0 1px 4px rgba(0,0,0,.25); cursor: pointer; }
+.day-map.full { position: fixed; inset: 0; z-index: 2000; height: auto; margin: 0; border: 0; border-radius: 0; }
+.day-map.full .map-big { top: calc(env(safe-area-inset-top) + 10px); }
+body.map-open { overflow: hidden; }
+.sf-gmaps { padding: 6px 2px; }

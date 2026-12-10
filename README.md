@@ -24,7 +24,7 @@ time or just "morning/afternoon/evening", a length, a map pin, and a **Fixed** m
   phone. **More > Save a copy** writes a backup file that **Open a trip file** reads on any phone.
 - **Bring in an itinerary** / **Ask Claude:** paste text, add a PDF, Word file or photo, or give a Google Doc link.
   Claude answers with a new trip or a list of changes for you to approve (needs the relay; see relay/README.md).
-- Place search uses OpenStreetMap's Nominatim, only when you tap Find.
+- Place search uses OpenStreetMap data (Photon, then Nominatim), only when you tap Find; a Google Maps link helps with places they don't list.
 
 ## Add an episode
 - In the app: **Add an episode**, then paste markdown or choose a `.md` file. Stays on that phone only.
