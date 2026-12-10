@@ -84,5 +84,12 @@ Claude never changes a trip itself. The app shows these buttons only once the Wo
 **Episodes for a day** (a day's **Make episodes for this day**) use the same route: the request stays private, and
 Claude adds the finished walking-tour episodes to the public repository without dates, hotels, bookings or notes.
 
+**Calendars:** a trip's **Calendar > Subscribe** makes the app write the trip's stops as `calendars/<key>.ics` in the
+private trips repository (op `cal.put`, after each sync, only when what the calendar shows has changed), and the Worker
+serves it to calendar apps at `<Worker address>/cal/<key>.ics`. The key is long and random; that address is the only
+access check, because calendar apps cannot send the family code. **Stop the calendar** and **Make a new link** replace
+the old file with an empty calendar, so subscribed calendars drop the events. Needs the Worker update; the app offers
+only one-off calendar files with an older Worker.
+
 **Google Maps share links:** `maps.resolve` follows a `maps.app.goo.gl` short link (fetching only Google's short-link
 hosts) and returns the full Maps link, so the app can read the place from it.

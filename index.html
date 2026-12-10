@@ -634,6 +634,42 @@
   </form>
 </dialog>
 
+<!-- A trip in your calendar: subscribe (updates itself) or save a one-off file -->
+<dialog id="dlg-cal">
+  <form method="dialog" class="sheet">
+    <h2 id="cal-title">Calendar</h2>
+    <label class="field">Which stops
+      <select id="cal-only">
+        <option value="timed">Timed stops and fixed bookings</option>
+        <option value="all">Every stop</option>
+        <option value="fixed">Fixed bookings only</option>
+      </select>
+    </label>
+    <p class="fine" id="cal-count"></p>
+    <label class="field">The trip&rsquo;s time zone
+      <select id="cal-tz"></select>
+    </label>
+    <p class="fine" id="cal-tz-note">Set to this phone&rsquo;s zone. If the trip is somewhere else, choose its zone so events land at the right hour.</p>
+    <div class="sf-row">
+      <label class="field">Alert
+        <select id="cal-alarm">
+          <option value="0">None</option>
+          <option value="10">10 min before</option>
+          <option value="30">30 min before</option>
+          <option value="60">1 hour before</option>
+        </select>
+      </label>
+    </div>
+    <label class="field check"><input type="checkbox" id="cal-notes"> Include notes (booking references)</label>
+    <h3 class="sec">Keep it up to date</h3>
+    <div id="cal-sub"></div>
+    <h3 class="sec">Or a one-off copy</h3>
+    <button class="ghost wide" id="cal-file" type="button">Save a calendar file</button>
+    <p class="fine" id="cal-file-note"></p>
+    <button class="ghost wide" value="close">Done</button>
+  </form>
+</dialog>
+
 <!-- Options for a stop or a trip -->
 <dialog id="dlg-sact">
   <form method="dialog" class="sheet">

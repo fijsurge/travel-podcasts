@@ -62,7 +62,18 @@
       book: s.book === 'needed' || s.book === 'recommended' ? s.book : '',
       go: normGo(s.go),
       check: normCheck(s.check),
+      ...(s.cal === 'in' || s.cal === 'out' ? { cal: s.cal } : {}), // in or out of the trip calendar, whatever its rule says
     };
+  }
+  // The trip's calendar: which stops go in, an alert before each, and (once subscribed) the feed's secret key.
+  const CAL_ONLY = { timed: 'Timed stops and fixed bookings', all: 'Every stop', fixed: 'Fixed bookings only' };
+  function normCal(c) {
+    if (!c || typeof c !== 'object') return undefined;
+    return { on: !!c.on, key: /^[a-z0-9]{24,48}$/.test(c.key || '') ? c.key : '', only: CAL_ONLY[c.only] ? c.only : 'timed', alarm: [0, 10, 30, 60].includes(c.alarm) ? c.alarm : 0, notes: c.notes !== false };
+  }
+  function goodTz(z) {
+    if (!z || typeof z !== 'string') return '';
+    try { new Intl.DateTimeFormat('en', { timeZone: z }); return z; } catch (e) { return ''; }
   }
   function normTrip(t) {
     t = t || {};
@@ -77,6 +88,8 @@
       sample: t.sample === 'chicago' ? 'chicago' : undefined,
       checked: num(t.checked) || undefined,      // when Claude last checked the places
       checkAsked: num(t.checkAsked) || undefined, // when a check was last asked for (either phone)
+      tz: goodTz(t.tz) || undefined,                // the time zone the trip's times are in (for calendars)
+      cal: normCal(t.cal),
     };
   }
 
@@ -334,7 +347,7 @@
   function mergeTrips(base, local, remote) {
     base = base || remote;
     const out = clone(remote);
-    ['name', 'start'].forEach((f) => { if (local[f] !== base[f]) out[f] = local[f]; });
+    ['name', 'start', 'tz', 'cal'].forEach((f) => { if (asText(local[f]) !== asText(base[f])) { if (local[f] === undefined) delete out[f]; else out[f] = clone(local[f]); } });
     const bDays = new Set(base.days.map((d) => d.id)), lDays = new Set(local.days.map((d) => d.id));
     out.days = out.days.filter((d) => !(bDays.has(d.id) && !lDays.has(d.id)));
     local.days.forEach((d, i) => { if (!bDays.has(d.id) && !out.days.some((x) => x.id === d.id)) out.days.splice(Math.min(i, out.days.length), 0, { id: d.id, stops: [] }); });
@@ -357,7 +370,13 @@
       if (bs && !f) return; // deleted on the other phone: stays deleted
       let item;
       if (!bs) item = f ? f.s : clone(ls);
-      else { item = f.s; Object.keys(ls).forEach((key) => { if (asText(ls[key]) !== asText(bs.s[key])) item[key] = clone(ls[key]); }); }
+      else {
+        item = f.s;
+        new Set([...Object.keys(ls), ...Object.keys(bs.s)]).forEach((key) => {
+          if (asText(ls[key]) === asText(bs.s[key])) return;
+          if (ls[key] === undefined) delete item[key]; else item[key] = clone(ls[key]);
+        });
+      }
       if (bs && still.has(ls.id)) return;
       if (f) f.d.stops.splice(f.k, 1);
       const day = out.days.find((d) => d.id === ld.id) || out.days[out.days.length - 1];
@@ -385,6 +404,7 @@
         store.set('tp.asks.ep', !!(r.ok && r.data && r.data.episodes));
         store.set('tp.maps.ok', !!(r.ok && r.data && r.data.maps));
         store.set('tp.asks.ck', !!(r.ok && r.data && r.data.check));
+        store.set('tp.cal.ok', !!(r.ok && r.data && r.data.calendar));
         const a = !!(r.ok && r.data && r.data.asks);
         if (a !== canAsk()) { store.set('tp.asks.ok', a); if (tripsVisible() && !dialogOpen()) setTimeout(render, 0); }
       }
@@ -463,7 +483,7 @@
       sync.busy = false;
     }
     if (sync.changed && tripsVisible() && !dialogOpen()) render(); else drawSync();
-    if (sync.state === 'ok') runAsks();
+    if (sync.state === 'ok') { runAsks(); calPush(); }
     if (sync.again) { sync.again = false; syncSoon(500); }
   }
   function syncText() {
@@ -739,7 +759,7 @@
     const { id, s } = cl;
     if (Array.isArray(s.episodes)) { $('dlg-claude').close(); answered(id, 'Seen the new episodes.'); render(); return; }
     if (s.trip) {
-      const t = normTrip(Object.assign({}, s.trip, { id: uid('t'), created: Date.now(), updated: Date.now(), sample: undefined }));
+      const t = normTrip(Object.assign({}, s.trip, { id: uid('t'), created: Date.now(), updated: Date.now(), sample: undefined, cal: undefined }));
       remember(null, 'Trip added.');
       trips.push(t); save(t);
       $('dlg-claude').close();
@@ -1159,6 +1179,7 @@
       const cb = btn('btn-sm ghost', waiting ? 'Checking places\u2026' : 'Check places', async () => { if (await askCheck(trip, false)) { showToast('Claude is checking the places. It takes a few minutes.'); render(); } }, 'Ask Claude to check the places are open');
       cb.disabled = waiting; acts.append(cb);
     }
+    acts.append(btn('btn-sm ghost', trip.cal && trip.cal.on ? 'Calendar \u2713' : 'Calendar', () => openCal(trip), 'Put this trip in your calendar'));
     acts.append(btn('btn-sm ghost', 'Edit trip', () => openTripForm(trip)));
     acts.append(btn('btn-sm ghost', 'More', () => openTripMore(trip), 'More options for this trip'));
     head.append(acts, syncLine());
@@ -1369,6 +1390,7 @@
     if (s.url) { const w = mk('a', 'opt'); w.href = s.url; w.target = '_blank'; w.rel = 'noopener noreferrer'; w.append(mk('span', '', s.book ? 'Book' : 'Website'), mk('small', '', s.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60))); box.append(w); }
     const a = mk('a', 'opt'); a.href = dirUrl(s); a.target = '_blank'; a.rel = 'noopener'; a.append(mk('span', '', 'Directions'), mk('small', '', 'Opens Google Maps, walking'));
     box.append(a);
+    opt('Add to calendar', calStopSub(trip, s), () => openStopCal(trip, s));
     opt('Edit details', '', () => openStopForm(trip, di, s));
     $('dlg-sact').showModal();
   }
@@ -1422,6 +1444,7 @@
     opt('Clear all check-offs', 'Puts every stop back to still to do', () => commit(trip, 'Check-offs cleared.', () => trip.days.forEach((d) => d.stops.forEach((s) => { s.status = 'todo'; s.at = null; }))));
     opt('Delete this trip', 'You can undo it straight after', () => {
       remember(null, 'Trip deleted.');
+      calForget(trip);
       trips = trips.filter((t) => t.id !== trip.id); save();
       offerUndo('Trip deleted.');
       location.hash = '#/trips';
@@ -1691,6 +1714,246 @@
     commit(trip, stop.name + ' deleted.', () => { const f = findStop(trip, stop.id); if (f) trip.days[f.d].stops.splice(f.i, 1); });
   }
 
+  /* ---------- calendar: the trip's stops as calendar events ----------
+   * Two ways in. Subscribing: the app writes the trip as an .ics file to the private trips repository (through the
+   * relay), and the relay serves it at a long random address that the phone's calendar re-reads by itself, so
+   * moved, changed and skipped stops follow in the calendar. Either phone sends it after syncing; the relay skips
+   * a copy that has not changed. Or a one-off: an .ics file (Apple Calendar, Outlook) or a Google Calendar link,
+   * for one stop or the whole trip, as the plan is at that moment.
+   * Each event's UID is made from the stop's id, so a stop stays the same event however often it moves. */
+  const phoneTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) { return 'UTC'; } };
+  const tzOf = (trip) => trip.tz || phoneTz();
+  const calOf = (trip) => trip.cal || normCal({});
+  const canCal = () => T.relayReady() && store.get('tp.cal.ok', false) === true && sync.can === true;
+  let calRec = Object.assign({ sent: {}, at: {}, clear: [], files: {} }, store.get('tp.cal', {}) || {});
+  const saveCal = () => store.set('tp.cal', calRec);
+  // Minutes the zone is ahead of UTC at a moment.
+  function tzOffset(ms, tz) {
+    const p = {};
+    new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+      .formatToParts(new Date(ms)).forEach((x) => { p[x.type] = x.value; });
+    return (Date.UTC(+p.year, p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - ms) / 60000;
+  }
+  // The moment a clock time (minutes after midnight, may run past 24 h) on a date happens in a zone.
+  function wallMs(date, min, tz) {
+    const [y, m, d] = date.split('-').map(Number);
+    const guess = Date.UTC(y, m - 1, d, 0, Math.round(min));
+    return guess - tzOffset(guess - tzOffset(guess, tz) * 60000, tz) * 60000;
+  }
+  const utcStamp = (ms) => new Date(ms).toISOString().replace(/\.\d{3}/, '').replace(/[-:]/g, '');
+  const icsEsc = (t) => String(t).replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+  // Lines longer than 75 bytes go on as continuation lines that start with a space.
+  function icsFold(line) {
+    const out = []; let cur = '', bytes = 0;
+    for (const ch of line) {
+      const c = ch.codePointAt(0), b = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+      if (bytes + b > (out.length ? 74 : 75)) { out.push(cur); cur = ''; bytes = 0; }
+      cur += ch; bytes += b;
+    }
+    out.push(cur);
+    return out.join('\r\n ');
+  }
+  // Which stops go in, each with its planned start and end. Skipped stops stay out; a stop can be put in or left out by hand.
+  function inCal(s, only) {
+    if (s.status === 'skipped') return false;
+    if (s.cal) return s.cal === 'in';
+    return only === 'all' || (only === 'fixed' ? s.fixed : !!(s.time || s.fixed));
+  }
+  function calEvents(trip, pick) {
+    const only = calOf(trip).only, out = [];
+    trip.days.forEach((day, di) => {
+      const date = dayDate(trip, di);
+      schedule(day.stops, null).forEach((row, k) => {
+        if (pick ? pick(row.s) : inCal(row.s, only)) out.push({ s: row.s, date, start: row.start, end: row.end, prev: k ? day.stops[k - 1] : null });
+      });
+    });
+    return out;
+  }
+  const evLocation = (s) => s.where || (hasLoc(s) ? s.name : '');
+  function evDetails(trip, e, notes) {
+    const s = e.s, out = [];
+    if (!s.time) out.push(s.part ? PARTS[s.part] + '; the time is the plan\u2019s estimate.' : 'The time is the plan\u2019s estimate.');
+    if (s.fixed) out.push('Fixed booking.');
+    placeNotes(s).forEach((n) => out.push(n.text + '.'));
+    if (e.prev && s.go && (s.go.how || s.go.mode)) out.push('Getting there: ' + (s.go.how || MODES[s.go.mode].text) + (s.go.min ? ' (' + durText(s.go.min) + ')' : '') + '.');
+    if (notes && s.notes) out.push('', s.notes);
+    if (s.url) out.push('', (s.book ? 'Book: ' : 'Website: ') + s.url);
+    out.push('Directions: ' + (e.prev ? legUrl(e.prev, s) : dirUrl(s)));
+    out.push('', 'From the trip \u201c' + trip.name + '\u201d in The P&P Travels.');
+    return out.join('\n').replace(/^\n+/, '');
+  }
+  // feed: true for the subscribed calendar. Its stamps come from the trip, so both phones write the same file.
+  function tripIcs(trip, evs, feed) {
+    const c = calOf(trip), tz = tzOf(trip), stamp = utcStamp(trip.updated || Date.now());
+    const seq = Math.max(0, Math.floor(((trip.updated || Date.now()) - Date.UTC(2026, 0, 1)) / 60000));
+    const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//The P&P Travels//Trips//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+      'X-WR-CALNAME:' + icsEsc(trip.name), 'X-WR-TIMEZONE:' + tz];
+    if (feed) L.push('REFRESH-INTERVAL;VALUE=DURATION:PT1H', 'X-PUBLISHED-TTL:PT1H');
+    evs.forEach((e) => {
+      const s = e.s;
+      L.push('BEGIN:VEVENT', 'UID:' + String(s.id).replace(/[^\w.-]/g, '-') + '.' + trip.id + '@pp-travels', 'DTSTAMP:' + stamp, 'LAST-MODIFIED:' + stamp, 'SEQUENCE:' + seq,
+        'DTSTART:' + utcStamp(wallMs(e.date, e.start, tz)), 'DTEND:' + utcStamp(wallMs(e.date, e.end, tz)), 'SUMMARY:' + icsEsc(s.name));
+      if (evLocation(s)) L.push('LOCATION:' + icsEsc(evLocation(s)));
+      if (hasLoc(s)) L.push('GEO:' + s.lat + ';' + s.lon);
+      if (s.url) L.push('URL:' + s.url);
+      L.push('DESCRIPTION:' + icsEsc(evDetails(trip, e, c.notes)));
+      if (s.fixed) L.push('STATUS:CONFIRMED');
+      if (c.alarm) L.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsEsc(s.name), 'TRIGGER:-PT' + c.alarm + 'M', 'END:VALARM');
+      L.push('END:VEVENT');
+    });
+    L.push('END:VCALENDAR');
+    return L.map(icsFold).join('\r\n') + '\r\n';
+  }
+  // What a calendar would show, without the stamps that change with every edit (ticking a stop off, say).
+  function icsSig(ics) {
+    const t = ics.replace(/^(DTSTAMP|LAST-MODIFIED|SEQUENCE):.*\r\n/gm, '');
+    let h = 5381;
+    for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0;
+    return h.toString(36) + '.' + t.length;
+  }
+  const emptyIcs = (name) => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//The P&P Travels//Trips//EN', 'METHOD:PUBLISH', 'X-WR-CALNAME:' + icsEsc(name || 'Trip (no longer shared)'), 'REFRESH-INTERVAL;VALUE=DURATION:PT12H', 'END:VCALENDAR'].join('\r\n') + '\r\n';
+  const calKey = () => Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => (b % 36).toString(36)).join('') + Date.now().toString(36);
+  const feedUrl = (trip) => T.relayUrl() + '/cal/' + trip.cal.key + '.ics';
+  const webcal = (u) => u.replace(/^https?:/, 'webcal:');
+
+  // Sends each subscribed trip's calendar when what it shows has changed, and empties feeds no longer in use.
+  let calBusy = false, calAgain = false;
+  async function calPush() {
+    if (calBusy) { calAgain = true; return; }
+    if (!canCal() || !T.online()) return;
+    calBusy = true;
+    try {
+      const live = new Map(trips.filter((t) => t.cal && t.cal.on && t.cal.key).map((t) => [t.cal.key, t]));
+      for (const key of calRec.clear.slice()) {
+        if (!live.has(key)) await call({ op: 'cal.put', key, ics: emptyIcs() });
+        calRec.clear = calRec.clear.filter((k) => k !== key); delete calRec.sent[key]; delete calRec.at[key]; saveCal();
+      }
+      for (const [key, t] of live) {
+        const ics = tripIcs(t, calEvents(t), true), sig = icsSig(ics);
+        if (calRec.sent[key] !== sig) {
+          await call({ op: 'cal.put', key, ics });
+          calRec.sent[key] = sig; calRec.at[key] = Date.now(); saveCal();
+        }
+      }
+      calRec.err = ''; saveCal();
+    } catch (e) { calRec.err = e.message || 'Something went wrong.'; saveCal(); }
+    finally { calBusy = false; }
+    if ($('dlg-cal').open && calTrip) drawCal();
+    if (calAgain) { calAgain = false; calPush(); }
+  }
+  // A deleted trip, a subscription turned off, or a new link: the old feed is emptied so calendars drop its events.
+  function calForget(trip) {
+    if (trip.cal && trip.cal.key && !calRec.clear.includes(trip.cal.key)) { calRec.clear.push(trip.cal.key); saveCal(); }
+  }
+  function saveIcs(name, ics) {
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    // iPhones open a calendar file straight in Calendar ("Add all") when it is not marked as a download.
+    if (!/iPhone|iPad|iPod/.test(navigator.userAgent)) a.download = name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '.ics';
+    else a.target = '_blank';
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+  function googleUrl(trip, e) {
+    const tz = tzOf(trip);
+    return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(e.s.name) +
+      '&dates=' + utcStamp(wallMs(e.date, e.start, tz)) + '/' + utcStamp(wallMs(e.date, e.end, tz)) +
+      '&details=' + encodeURIComponent(evDetails(trip, e, calOf(trip).notes)) + '&location=' + encodeURIComponent(evLocation(e.s)) + '&ctz=' + encodeURIComponent(tz);
+  }
+  const stopEvent = (trip, s) => (s.status === 'skipped' ? null : calEvents(trip, (x) => x === s)[0] || null);
+  // The time an event shows, in the trip's zone, as words.
+  function whenText(trip, e) {
+    return dayLabel(e.date) + ', ' + clock(e.start) + (trip.tz && trip.tz !== phoneTz() ? ' (' + trip.tz.replace(/^.*\//, '').replace(/_/g, ' ') + ' time)' : '');
+  }
+  function calStopSub(trip, s) {
+    if (trip.cal && trip.cal.on) return inCal(s, trip.cal.only) ? 'In the trip calendar' : 'Not in the trip calendar';
+    return 'Apple, Google or Outlook calendar';
+  }
+  function openStopCal(trip, s) {
+    const e = stopEvent(trip, s);
+    $('sact-title').textContent = s.name;
+    const box = $('sact-opts'); box.textContent = '';
+    const opt = (text, sub, fn) => { const b = mk('button', 'opt'); b.type = 'button'; b.append(mk('span', '', text)); if (sub) b.append(mk('small', '', sub)); b.addEventListener('click', () => { $('dlg-sact').close(); fn(); }); box.append(b); };
+    if (!e) { box.append(mk('p', 'fine', 'A skipped stop has no time in the plan. Put it back on the list first.')); $('dlg-sact').showModal(); return; }
+    box.append(mk('p', 'fine', whenText(trip, e) + ' to ' + clock(e.end) + (s.time ? '.' : ', the plan\u2019s estimate.')));
+    if (trip.cal && trip.cal.on) {
+      const isIn = inCal(s, trip.cal.only);
+      opt(isIn ? 'Leave it out of the trip calendar' : 'Put it in the trip calendar', 'Your subscribed calendar follows within the hour', () => commit(trip, isIn ? s.name + ' left out of the calendar.' : s.name + ' put in the calendar.', () => {
+        // Back to following the trip's rule when that already gives what was asked; otherwise a mark on the stop.
+        if (inCal(Object.assign({}, s, { cal: '' }), trip.cal.only) === !isIn) delete s.cal; else s.cal = isIn ? 'out' : 'in';
+      }));
+    }
+    opt('Apple Calendar or Outlook', 'Adds this stop as it is planned now', () => saveIcs(s.name, tripIcs(trip, [e], false)));
+    const g = mk('a', 'opt'); g.href = googleUrl(trip, e); g.target = '_blank'; g.rel = 'noopener';
+    g.append(mk('span', '', 'Google Calendar'), mk('small', '', 'Opens Google Calendar with the stop filled in'));
+    box.append(g);
+    $('dlg-sact').showModal();
+  }
+
+  // The Calendar sheet for a trip.
+  let calTrip = null;
+  function openCal(trip) {
+    calTrip = trip;
+    const z = $('cal-tz');
+    if (!z.options.length) {
+      let zones = [];
+      try { zones = Intl.supportedValuesOf('timeZone'); } catch (e) { /* older phones: the list below */ }
+      if (!zones.length) zones = ['UTC', 'Europe/London', 'Europe/Amsterdam', 'Europe/Brussels', 'Europe/Paris', 'Europe/Rome', 'Europe/Lisbon', 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'Asia/Tokyo', 'Australia/Sydney'];
+      zones.forEach((n) => { const o = mk('option', '', n.replace(/_/g, ' ')); o.value = n; z.append(o); });
+    }
+    if (![...z.options].some((o) => o.value === tzOf(trip))) { const o = mk('option', '', tzOf(trip)); o.value = tzOf(trip); z.prepend(o); }
+    $('dlg-cal').showModal();
+    drawCal();
+  }
+  function drawCal() {
+    const trip = calTrip, c = calOf(trip);
+    $('cal-title').textContent = 'Calendar: ' + trip.name;
+    $('cal-only').value = c.only; $('cal-tz').value = tzOf(trip); $('cal-alarm').value = String(c.alarm); $('cal-notes').checked = c.notes;
+    const n = calEvents(trip).length;
+    $('cal-count').textContent = n ? n + (n === 1 ? ' stop goes' : ' stops go') + ' in the calendar. A stop\u2019s own options (\u22ef on the day) can put it in or leave it out.' : 'No stops match yet. Choose \u201cEvery stop\u201d, or give stops a time.';
+    $('cal-tz-note').hidden = !!trip.tz || tzOf(trip) !== phoneTz();
+    const sub = $('cal-sub'); sub.textContent = '';
+    if (c.on && c.key) {
+      const u = feedUrl(trip), sent = calRec.at[c.key];
+      sub.append(mk('p', 'fine cal-state ' + (calRec.err ? 'error' : 'ok'), calRec.err ? 'Could not update the calendar just now: ' + calRec.err + ' It will try again.' : sent ? 'Subscribed. Last sent ' + ago(new Date(sent).toISOString()) + '; calendars pick up changes within a few hours (Google can take up to a day).' : 'Subscribed. Sending the calendar\u2026'));
+      const a = mk('a', 'opt'); a.href = webcal(u); a.append(mk('span', '', 'Add to Apple Calendar'), mk('small', '', 'iPhone, iPad or Mac'));
+      const g = mk('a', 'opt'); g.href = 'https://calendar.google.com/calendar/r?cid=' + encodeURIComponent(webcal(u)); g.target = '_blank'; g.rel = 'noopener';
+      g.append(mk('span', '', 'Add to Google Calendar'), mk('small', '', 'Android, or any phone signed in to Google'));
+      const cp = mk('button', 'opt'); cp.type = 'button'; cp.append(mk('span', '', 'Copy the calendar link'), mk('small', '', 'For Outlook or another calendar: add a calendar \u201cfrom the internet\u201d'));
+      cp.addEventListener('click', async () => { try { await navigator.clipboard.writeText(u); showToast('Link copied.'); } catch (e) { window.prompt('Copy this link:', u); } });
+      sub.append(a, g, cp, mk('p', 'fine', 'Anyone with this link can see the trip\u2019s stops, times and (if included) notes. Your other phone can add it from here too.'));
+      const nl = mk('button', 'ghost wide', 'Make a new link'); nl.type = 'button';
+      nl.addEventListener('click', () => { if (!confirm('Calendars added with the old link will empty out, and need the new link added again. Go ahead?')) return; calForget(trip); trip.cal = Object.assign({}, c, { key: calKey() }); save(trip); drawCal(); calPush(); });
+      const off = mk('button', 'ghost wide danger-text', 'Stop the calendar'); off.type = 'button';
+      off.addEventListener('click', () => { calForget(trip); trip.cal = Object.assign({}, c, { on: false, key: '' }); save(trip); showToast('Calendar stopped. Subscribed calendars will empty out.'); drawCal(); calPush(); });
+      sub.append(nl, off);
+    } else if (canCal()) {
+      sub.append(mk('p', 'fine', 'Subscribe once, and your calendar follows the plan: moved, changed and skipped stops update by themselves.'));
+      const b = mk('button', 'primary wide', 'Subscribe in your calendar'); b.type = 'button';
+      b.addEventListener('click', () => { trip.tz = tzOf(trip); trip.cal = Object.assign({}, c, { on: true, key: calKey() }); save(trip); drawCal(); calPush(); });
+      sub.append(b);
+    } else {
+      sub.append(mk('p', 'fine', T.relayReady() ? 'A calendar that updates itself needs trips shared through the relay, with its latest update (see relay/README.md).' : 'For a calendar that updates itself when plans change, set up the request relay with trip sharing (Settings, and relay/README.md).'));
+    }
+    const f = calRec.files[trip.id];
+    const changed = f && f.sig !== icsSig(tripIcs(trip, calEvents(trip), false));
+    $('cal-file-note').textContent = f ? (changed ? 'The plan has changed since you saved a calendar file on ' + shortDate(f.at) + '. Save a new one, or subscribe so it keeps up.' : 'You saved a calendar file on ' + shortDate(f.at) + '; it still matches the plan.') : 'A copy of the plan as it is now; it will not change when the plan does.';
+    $('cal-file-note').classList.toggle('late', !!changed);
+    $('cal-file').disabled = !n;
+  }
+  function calSetting(fn) {
+    const trip = calTrip;
+    trip.cal = normCal(Object.assign({}, calOf(trip), fn(calOf(trip)) || {}));
+    save(trip); drawCal(); calPush();
+  }
+  function calFile() {
+    const trip = calTrip, ics = tripIcs(trip, calEvents(trip), false);
+    saveIcs(trip.name, ics);
+    calRec.files[trip.id] = { at: Date.now(), sig: icsSig(ics) }; saveCal();
+    drawCal();
+  }
+
   /* ---------- the Chicago trip, as test data (3 to 5 December 2026) ---------- */
   function loadChicago() {
     const S = (name, kind, time, dur, lat, lon, extra) => Object.assign({ name, kind, time, dur, lat, lon }, extra || {});
@@ -1750,6 +2013,12 @@
     $('cl-apply').addEventListener('click', applyReview);
     $('cl-reject').addEventListener('click', rejectReview);
     $('cl-reply').addEventListener('click', replyReview);
+    $('cal-only').addEventListener('change', () => calSetting(() => ({ only: $('cal-only').value })));
+    $('cal-alarm').addEventListener('change', () => calSetting(() => ({ alarm: +$('cal-alarm').value })));
+    $('cal-notes').addEventListener('change', () => calSetting(() => ({ notes: $('cal-notes').checked })));
+    $('cal-tz').addEventListener('change', () => { calTrip.tz = goodTz($('cal-tz').value) || undefined; save(calTrip); drawCal(); calPush(); });
+    $('cal-file').addEventListener('click', calFile);
+    $('dlg-cal').addEventListener('close', () => { if (cur.page !== 'list') render(); });
     $('trip-file').addEventListener('change', () => { const f = $('trip-file').files[0]; $('trip-file').value = ''; if (f) importTrip(f); });
     // A day view left open re-times itself as the clock moves on.
     setInterval(() => { if (cur.page === 'day' && !document.hidden && !$('main').querySelector(':focus') && !document.querySelector('dialog[open]')) { const t = tripById(cur.id); if (t && dayDate(t, cur.day) === todayISO()) render(); } }, 60000);
@@ -1763,5 +2032,5 @@
   setInterval(() => { if (tripsVisible() && !document.hidden) runSync(); else drawSync(); }, 60000);
   syncSoon(3000);
 
-  window.TPTrips = { route, backHash, _test: { streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
+  window.TPTrips = { route, backHash, _test: { tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
 })();

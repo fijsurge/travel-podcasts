@@ -3149,7 +3149,7 @@
   /* ---------- start up ---------- */
   async function init() {
     // The trip planner (trips.js) uses these; it loads after this file.
-    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, episodes: () => library, stopsOf, refreshLibrary: () => loadLibrary().then(renderLibrary) };
+    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, relayUrl: () => relay().url, episodes: () => library, stopsOf, refreshLibrary: () => loadLibrary().then(renderLibrary) };
     wire(); buildSpeedButtons(); bindMediaKeys();
     if (synth) {
       loadVoices();

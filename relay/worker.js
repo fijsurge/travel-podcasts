@@ -13,6 +13,11 @@
 // under inbox/), Claude answers with suggestions/<issue number>.json, and the app shows that for you to approve.
 // Claude never changes a trip itself.
 //
+// Calendars (op "cal.put", and GET /cal/<key>.ics): the app writes a trip's stops as an .ics file to
+// calendars/<key>.ics in the private repository, and this Worker serves it to calendar apps that subscribed. The key is
+// a long random string the app makes; the address is the only thing that grants access, and "Stop the calendar" or
+// "Make a new link" in the app empties the old file. GET only ever serves files under calendars/.
+//
 // Secrets on the Worker (Settings > Variables and Secrets):
 //   GITHUB_TOKEN  fine-grained GitHub token for this one repository, permission "Issues: Read and write" only
 //   FAMILY_CODE   any phrase you choose; the app sends it with every request so strangers cannot use the relay
@@ -30,6 +35,7 @@ const TRIP_ID = /^[a-z0-9]{6,40}$/i;
 const ASK_LABEL = 'trip-request';
 const MAX_ASKS_OPEN = 10;
 const MAX_UPLOAD_B64 = 6 * 1024 * 1024; // about 4.5 MB of file; photos are shrunk on the phone first
+const CAL_KEY = /^[a-z0-9]{24,48}$/;
 const UPLOAD_TYPES = /^(application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|application\/vnd\.oasis\.opendocument\.text|application\/rtf|text\/(plain|markdown|rtf|html|csv)|image\/(jpeg|png|webp|gif|heic|heif))$/;
 
 // Only ever fetches a Google Doc's own plain-text export -- never an arbitrary URL the app happens to send.
@@ -284,9 +290,50 @@ async function asks(env, data) {
   return reply({ ok: false, error: 'Unknown request.' }, 400);
 }
 
+/* ---------- calendars: .ics files in the private repository, served to subscribed calendar apps ---------- */
+const calPath = (key) => '/repos/' + TRIPS_REPO + '/contents/calendars/' + key + '.ics';
+async function calPut(env, data) {
+  if (!env.TRIPS_TOKEN) return reply({ ok: false, error: 'The relay has no TRIPS_TOKEN secret yet.' }, 501);
+  const key = String(data.key || ''), ics = String(data.ics || '');
+  if (!CAL_KEY.test(key)) return reply({ ok: false, error: 'That is not a calendar key.' }, 400);
+  if (!/^BEGIN:VCALENDAR\r?\n/.test(ics) || !/END:VCALENDAR\s*$/.test(ics)) return reply({ ok: false, error: 'That is not a calendar.' }, 400);
+  if (ics.length > MAX_TRIP) return reply({ ok: false, error: 'This calendar is too large.' }, 413);
+  for (let tries = 0; tries < 2; tries++) {
+    const cur = await gh(env, calPath(key) + '?ref=main', null, env.TRIPS_TOKEN);
+    let sha;
+    if (cur.ok) {
+      const f = await cur.json();
+      if (fromB64(f.content) === ics) return reply({ ok: true, same: true }, 200); // the other phone already sent it
+      sha = f.sha;
+    } else if (cur.status !== 404) return reply({ ok: false, error: 'GitHub answered ' + cur.status + '.' }, 502);
+    const body = { message: 'Calendar for a trip', content: toB64(ics), branch: 'main' };
+    if (sha) body.sha = sha;
+    const r = await gh(env, calPath(key), { method: 'PUT', body: JSON.stringify(body) }, env.TRIPS_TOKEN);
+    if (r.ok) return reply({ ok: true }, 200);
+    if (r.status !== 409 && r.status !== 422) return reply({ ok: false, error: 'GitHub refused the calendar (' + r.status + ').' }, 502);
+  }
+  return reply({ ok: false, error: 'The calendar changed while saving; it will try again.' }, 502);
+}
+async function calFeed(env, key) {
+  const text = (body, status) => new Response(body, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  if (!env.TRIPS_TOKEN) return text('Calendars are not set up on this relay.', 501);
+  const r = await gh(env, calPath(key) + '?ref=main', null, env.TRIPS_TOKEN);
+  if (r.status === 404) return text('No such calendar.', 404);
+  if (!r.ok) return text('Could not read the calendar just now.', 502);
+  const f = await r.json();
+  return new Response(fromB64(f.content), {
+    status: 200,
+    headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'private, max-age=300', 'Content-Disposition': 'inline; filename="trip.ics"' },
+  });
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return reply(null, 204);
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      const m = new URL(req.url).pathname.match(/^\/cal\/([a-z0-9]{24,48})\.ics$/);
+      if (m) return calFeed(env, m[1]);
+    }
     if (req.method !== 'POST') return reply({ ok: true, service: 'travel-podcasts relay' }, 200);
 
     const origin = req.headers.get('Origin');
@@ -298,13 +345,14 @@ export default {
     try { raw = await req.text(); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
     if (raw.startsWith('TPUPLOAD ')) return upload(env, raw);
     try { data = JSON.parse(raw); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
-    if (data && data.ping) return reply({ ok: true, message: 'Connected.', feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, maps: true }, 200);
+    if (data && data.ping) return reply({ ok: true, message: 'Connected.', feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, calendar: !!env.TRIPS_TOKEN, maps: true }, 200);
     if (data && data.op === 'maps.resolve') {
       const url = await resolveMaps(data.url);
       return url ? reply({ ok: true, url }, 200) : reply({ ok: false, error: 'Could not open that Google Maps link.' }, 400);
     }
     if (data && typeof data.op === 'string' && data.op.startsWith('trips.')) return trips(env, data);
     if (data && typeof data.op === 'string' && data.op.startsWith('ask.')) return asks(env, data);
+    if (data && data.op === 'cal.put') return calPut(env, data);
 
     const feedback = !!(data && data.kind === 'feedback');
     const itinerary = !!(data && data.kind === 'itinerary');

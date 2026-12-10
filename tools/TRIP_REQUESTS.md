@@ -3,7 +3,7 @@
 The Trips tab sends requests to Claude through the relay. Each request is an issue labelled `trip-request` in the
 **private** repository `fijsurge/travel-podcasts-trips`. Claude answers each request with one suggestion file. The
 family looks it over in the app and approves it, or not. **Claude never changes a trip itself**: never write to
-`trips/`, never edit an existing trip file. Requests for episodes are the one exception that writes elsewhere (see
+`trips/`, never edit an existing trip file, and leave `calendars/` alone (the app writes those). Requests for episodes are the one exception that writes elsewhere (see
 "Episodes for a day").
 
 ## Steps
@@ -90,13 +90,14 @@ plan it was.
 
 ### A trip
 ```json
-{ "name": "Lisbon at New Year", "start": "2026-12-28",
+{ "name": "Lisbon at New Year", "start": "2026-12-28", "tz": "Europe/Lisbon",
   "days": [ { "stops": [ { "name": "Belém Tower", "kind": "sight", "time": "", "part": "morning", "dur": 60,
       "fixed": false, "lat": 38.6916, "lon": -9.2160, "where": "Av. Brasília, Lisbon", "notes": "Tickets at the door",
       "url": "https://www.museus.gov.pt/...", "book": "recommended",
       "go": { "mode": "transit", "min": 30, "how": "Tram 15E from Praça da Figueira" },
       "check": { "status": "open", "hours": "10:00 to 18:00", "note": "" } } ] } ] }
 ```
+- `tz` is the IANA time zone of the place (for calendars); give it when you know where the trip is.
 - Every day of the trip is listed in order. A day with nothing planned has an empty `stops` list.
 - `kind`: `sight` (also museums, walks, shops), `meal`, `booking` (anything with a reservation or ticket time), or
   `travel` (flight, train, transfer).

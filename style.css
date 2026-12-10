@@ -724,3 +724,8 @@ a.lookup { color: var(--muted); }
 .st-main .nopin { justify-self: start; align-self: start; width: fit-content; }
 .nopin-list li { justify-content: flex-start; }
 .nopin-list .linkish { margin: 0; width: auto; display: inline; }
+/* calendar sheet */
+#cal-sub { display: grid; gap: 8px; }
+#cal-sub .opt { margin: 0; }
+.cal-state.ok::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--st-ready); margin-right: 6px; vertical-align: 1px; }
+.cal-state.error, #cal-file-note.late { color: var(--danger); }

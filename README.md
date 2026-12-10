@@ -34,6 +34,13 @@ time or just "morning/afternoon/evening", a length, a map pin, and a **Fixed** m
   get there (walk, bus or train, taxi, car, bike) with a **Directions** link that opens Google Maps for that leg.
 - Google Maps share links (maps.app.goo.gl) work in place search: the relay opens them. Stops from Claude without a
   pin are looked up on the phone, and only clear matches are kept; **More > Find missing map pins** does the same.
+- **Calendar** (on a trip): put the stops in your phone's calendar. Choose which stops (timed stops and fixed bookings,
+  every stop, or fixed bookings only), the trip's time zone, an alert, and whether notes go in. **Subscribe** (needs the
+  relay with `TRIPS_TOKEN`) gives Apple Calendar, Google Calendar or any calendar a link it re-reads, so moved, changed
+  and skipped stops update by themselves; **Stop the calendar** or **Make a new link** empties the old one. Without the
+  relay, **Save a calendar file** (and **Add to calendar** in a stop's options, as a file or a Google Calendar link)
+  adds the plan as it is now, and the sheet says when the plan has changed since. A stop's options can also put it in
+  or leave it out of the trip calendar.
 - Place search uses OpenStreetMap data (Photon, then Nominatim), only when you tap Find; a Google Maps link helps with places they don't list.
 
 ## Add an episode
