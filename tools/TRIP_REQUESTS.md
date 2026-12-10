@@ -116,7 +116,12 @@ plan it was.
   itinerary's own remarks, kept short.
 - `url`: the place's own website, or its booking or ticket page, so the family can look before they approve. Use the
   official site (or the restaurant's own booking page), never a search result, an aggregator page or a link you have
-  not seen. Give one for every restaurant, bar, museum and anything ticketed where you can find it.
+  not seen. **Every named place you suggest needs one**, so the family can read about it before they approve: every
+  restaurant, pub, bar, café, shop, museum, sight, venue and anything ticketed. This applies in a new trip, in an
+  `add` op, and in an `edit` op that names a new place (put `url` in its `set`). It also applies in `checks`: give
+  the `url` for every place you check, not only the ones that need booking. Look the place up with `WebSearch`
+  and open the page to make sure it is the right place. Leave `url` out only for things that are not a place
+  ("Late lunch, TBD", "Walk by the river").
 - `book`: `needed` (sells out, or only by reservation), `recommended`, or leave it out.
 - `go`: how to get to this stop from the one before it. `mode` is `walk`, `transit`, `taxi`, `car` or `bike`; `min` is
   realistic door-to-door minutes; `how` is a short hint ("Bus 67 from Merrion Square", "DART to Howth"). Give it

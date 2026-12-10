@@ -268,7 +268,7 @@
       if (op.type === 'remove') { trip.days[f.d].stops.splice(f.i, 1); return; }
       if (op.type === 'edit') {
         const keep = { id: f.s.id, status: f.s.status, at: f.s.at };
-        Object.assign(f.s, normStop(Object.assign({}, f.s, op.set || {}, keep)));
+        Object.assign(f.s, normStop(Object.assign({}, editBase(f.s, op.set), op.set || {}, keep)));
         return;
       }
       if (op.type === 'retime') f.s.time = op.to;
@@ -713,7 +713,7 @@
         const lab = mk('label', '');
         const cb = mk('input'); cb.type = 'checkbox'; cb.checked = ok; cb.disabled = !ok; cb.dataset.i = String(i);
         const t = mk('span', ''); t.append(mk('strong', '', target ? opText(target, op) : op.text || 'A change'), mk('small', '', ok ? op.why || '' : 'That stop has changed since Claude looked, so this one is left out.'));
-        const st = op.type === 'add' ? normStop(op.stop) : op.type === 'edit' && op.set ? normStop(Object.assign({ name: '' }, op.set)) : null;
+        const st = op.type === 'add' ? normStop(op.stop) : op.type === 'edit' && op.set && (op.set.name || op.set.url) ? normStop(Object.assign({}, target && findStop(target, op.stopId) ? editBase(findStop(target, op.stopId).s, op.set) : {}, op.set)) : null;
         lab.append(cb, t); li.append(lab);
         if (st) { const pn = notesEl(st); const lk = linkEl(st, 'cl-link'); if (pn || lk) { const x = mk('div', 'sg-extra'); if (pn) x.append(pn); if (lk) x.append(lk); li.append(x); } }
         ul.append(li);
@@ -1030,8 +1030,24 @@
     list.forEach((n) => p.append(mk('span', 'pn ' + n.cls, n.text)));
     return p;
   }
+  // A stop's own website; failing that, a web search for it, so there is always a way to read about a place.
+  const lookable = (s) => s.kind !== 'travel' && s.name && s.name.trim().length > 2 && !/\b(tbd|tbc|somewhere|free time|rest)\b/i.test(s.name);
+  // A stop as an edit starts from: when the edit names a different place, the old place's link, booking note and
+  // check do not carry over.
+  function editBase(s, set) {
+    const b = Object.assign({}, s);
+    if (set && set.name && plain(set.name) !== plain(s.name)) { b.url = ''; b.book = ''; b.check = null; }
+    return b;
+  }
   function linkEl(s, cls) {
-    if (!s.url) return null;
+    if (!s.url) {
+      if (!lookable(s)) return null;
+      const q = mk('a', (cls || 'btn-sm ghost place-link') + ' lookup', 'Look it up');
+      q.href = 'https://www.google.com/search?q=' + encodeURIComponent(s.name + (s.where ? ' ' + s.where : ''));
+      q.target = '_blank'; q.rel = 'noopener noreferrer';
+      q.setAttribute('aria-label', 'Search the web for ' + s.name);
+      return q;
+    }
     const a = mk('a', cls || 'btn-sm ghost place-link', s.book ? 'Book' : 'Website');
     a.href = s.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
     a.setAttribute('aria-label', (s.book ? 'Book ' : 'Website for ') + s.name);

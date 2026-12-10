@@ -703,3 +703,4 @@ a.place-link { text-decoration: none; display: inline-flex; align-items: center;
 .sg-extra { display: grid; gap: 4px; padding: 0 12px 8px 46px; }
 .check-line { margin: 0 0 10px; }
 .check-line .linkish { font-size: inherit; }
+a.lookup { color: var(--muted); }
