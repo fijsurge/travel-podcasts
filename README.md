@@ -19,8 +19,9 @@ time or just "morning/afternoon/evening", a length, a map pin, and a **Fixed** m
 - **Day view:** tick stops off as you go, or skip one. Works offline.
 - **Running behind?** The app suggests new times for the rest of the day, keeps fixed bookings, and moves what no longer
   fits to the next day. **Fit it back in** finds the best spot for a skipped stop. Nothing changes until you tap Apply.
-- Every change shows an **Undo** button. Trips are kept on that phone for now (`tp.trips` in its browser storage);
-  **More > Save a copy** writes a file that **Open a trip file** reads on another phone.
+- Every change shows an **Undo** button. With the request relay set up (and its `TRIPS_TOKEN`, see relay/README.md),
+  trips are shared between phones through the private repository `travel-podcasts-trips`; without it they stay on the
+  phone. **More > Save a copy** writes a backup file that **Open a trip file** reads on any phone.
 - Place search uses OpenStreetMap's Nominatim, only when you tap Find.
 
 ## Add an episode

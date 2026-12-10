@@ -48,6 +48,17 @@ such as a ferry between towns, into one walking tour per walkable stretch).
 **Updating the Worker:** when `relay/worker.js` changes, open the Worker in Cloudflare, **Edit code**, replace everything
 with the new file, and **Deploy**. Secrets stay as they are. This is optional: with the older Worker, the app still sends reports (as requests titled "Problem report:") and the scheduled task handles them the same way.
 
+## Sharing trips between phones
+The **Trips** tab keeps each trip as `trips/<id>.json` in the **private** repository `fijsurge/travel-podcasts-trips`,
+through this Worker, so both phones see the same trip and every change is in that repository's history.
+1. Make a second fine-grained token: **Only select repositories** > `travel-podcasts-trips`; Repository permissions
+   **Contents: Read and write** and **Issues: Read and write**; nothing else.
+2. Add it to the Worker as a **Secret** named `TRIPS_TOKEN`, then update the Worker code (below).
+3. On each phone the Trips page then says *Shared between your phones*. Without the secret, trips stay on each phone.
+
+Each phone remembers the version it last synced. When both phones changed a trip, the app merges the two stop by stop
+(where both changed the same detail of the same stop, the phone that syncs second wins), and a stop deleted on either phone stays deleted.
+
 ## Safety
 - The key can only create and read issues in this one repository.
 - Requests without the family code are refused. The Worker also refuses other websites and stops at 15 waiting requests (and 15 waiting reports).

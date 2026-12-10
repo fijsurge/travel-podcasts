@@ -3140,7 +3140,7 @@
   /* ---------- start up ---------- */
   async function init() {
     // The trip planner (trips.js) uses these; it loads after this file.
-    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online };
+    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayReady };
     wire(); buildSpeedButtons(); bindMediaKeys();
     if (synth) {
       loadVoices();

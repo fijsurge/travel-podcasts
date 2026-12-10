@@ -64,6 +64,7 @@
   function save(trip) {
     if (trip) trip.updated = Date.now();
     if (!store.set('tp.trips', trips)) showToast('This phone has no free storage for that change.');
+    syncSoon(1500);
   }
   const tripById = (id) => trips.find((t) => t.id === id);
 
@@ -260,6 +261,164 @@
     remember(trip, label); change(); save(trip); offerUndo(label); render();
   }
 
+  /* ---------- sharing: every trip is also a file in the private trips repository, through the relay ----------
+   * tp.tripsync remembers, for each trip, the version this phone last sent or received (its GitHub sha and its JSON).
+   * A trip that differs from that copy has changes here to send; a sha that differs on GitHub means the other phone
+   * saved. When both happened, the two are merged stop by stop and field by field (mergeTrips), then sent. */
+  let syncRecs = store.get('tp.tripsync', {}) || {};
+  const saveRecs = () => store.set('tp.tripsync', syncRecs);
+  const sync = { state: 'off', at: store.get('tp.tripsync.at', 0) || 0, error: '', busy: false, again: false, can: null };
+  let syncT = null;
+  function syncSoon(ms) { clearTimeout(syncT); syncT = setTimeout(runSync, ms || 0); }
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  const asText = (t) => JSON.stringify(t);
+  const tripsVisible = () => !$('view-trips').hidden;
+  const dialogOpen = () => !!document.querySelector('dialog[open]');
+
+  // Three-way merge. base = the copy both phones started from; local = this phone's; remote = the other phone's.
+  // Starts from remote, then replays what changed here: trip fields, days added or removed, stops added, deleted,
+  // moved or edited (field by field). Where both phones changed the same field of the same stop, this phone wins.
+  // A stop the other phone deleted stays deleted.
+  function mergeTrips(base, local, remote) {
+    base = base || remote;
+    const out = clone(remote);
+    ['name', 'start'].forEach((f) => { if (local[f] !== base[f]) out[f] = local[f]; });
+    const bDays = new Set(base.days.map((d) => d.id)), lDays = new Set(local.days.map((d) => d.id));
+    out.days = out.days.filter((d) => !(bDays.has(d.id) && !lDays.has(d.id)));
+    local.days.forEach((d, i) => { if (!bDays.has(d.id) && !out.days.some((x) => x.id === d.id)) out.days.splice(Math.min(i, out.days.length), 0, { id: d.id, stops: [] }); });
+    if (!out.days.length) out.days.push({ id: uid('d'), stops: [] });
+    const where = (t) => { const m = new Map(); t.days.forEach((d) => d.stops.forEach((x) => m.set(x.id, { s: x, day: d.id }))); return m; };
+    const B = where(base), L = where(local);
+    const find = (id) => { for (const d of out.days) { const k = d.stops.findIndex((x) => x.id === id); if (k >= 0) return { d, k, s: d.stops[k] }; } return null; };
+    // Which stops did this phone move? The ones outside the longest run that kept its order (and its day).
+    const seq = (t) => t.days.flatMap((d) => d.stops.filter((x) => B.has(x.id) && L.has(x.id)).map((x) => d.id + '|' + x.id));
+    const a = seq(base), b = seq(local);
+    const lcs = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+    for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    const still = new Set();
+    for (let i = 0, j = 0; i < a.length && j < b.length;) {
+      if (a[i] === b[j]) { still.add(b[j].split('|')[1]); i++; j++; } else if (lcs[i + 1][j] >= lcs[i][j + 1]) i++; else j++;
+    }
+    B.forEach((x, id) => { if (!L.has(id)) { const f = find(id); if (f) f.d.stops.splice(f.k, 1); } }); // deleted here
+    local.days.forEach((ld) => ld.stops.forEach((ls, k) => {
+      const bs = B.get(ls.id), f = find(ls.id);
+      if (bs && !f) return; // deleted on the other phone: stays deleted
+      let item;
+      if (!bs) item = f ? f.s : clone(ls);
+      else { item = f.s; Object.keys(ls).forEach((key) => { if (asText(ls[key]) !== asText(bs.s[key])) item[key] = clone(ls[key]); }); }
+      if (bs && still.has(ls.id)) return;
+      if (f) f.d.stops.splice(f.k, 1);
+      const day = out.days.find((d) => d.id === ld.id) || out.days[out.days.length - 1];
+      let at = 0; // just after the nearest stop before it (on this phone) that is still in that day
+      for (let p = k - 1; p >= 0; p--) { const q = day.stops.findIndex((x) => x.id === ld.stops[p].id); if (q >= 0) { at = q + 1; break; } }
+      day.stops.splice(at, 0, item);
+    }));
+    out.updated = Math.max(local.updated || 0, remote.updated || 0);
+    return normTrip(out);
+  }
+
+  async function call(body) {
+    const r = await T.relayPost(body);
+    if (!r.ok && !(r.data && r.data.conflict)) { const e = new Error((r.data && r.data.error) || ('The relay answered ' + r.status + '.')); e.status = r.status; throw e; }
+    return r.data;
+  }
+  // Can this phone share? Needs the relay set up, and a relay new enough to keep trips (it says so when pinged).
+  async function canSync() {
+    if (!T.relayReady()) return false;
+    if (sync.can == null || (sync.can === false && Date.now() - (sync.canAt || 0) > 600000)) {
+      try { const r = await T.relayPost({ ping: true }); sync.can = !!(r.ok && r.data && r.data.trips); sync.canAt = Date.now(); }
+      catch (e) { return null; } // offline: unknown
+    }
+    return sync.can;
+  }
+  // Sends one trip; on a clash, merges with the newer copy and tries again.
+  async function push(t) {
+    let rec = syncRecs[t.id];
+    for (let tries = 0; tries < 4; tries++) {
+      const d = await call({ op: 'trips.put', id: t.id, trip: t, sha: rec ? rec.sha : undefined });
+      if (d.ok) { syncRecs[t.id] = { sha: d.sha, base: asText(t) }; saveRecs(); return t; }
+      if (d.gone) { rec = null; continue; } // the other phone deleted it while it changed here: keep it
+      const merged = mergeTrips(rec ? JSON.parse(rec.base) : null, t, normTrip(d.trip));
+      replaceLocal(merged);
+      syncRecs[t.id] = rec = { sha: d.sha, base: asText(normTrip(d.trip)) };
+      t = merged;
+    }
+    throw new Error('Could not save after several tries.');
+  }
+  function replaceLocal(t) {
+    const i = trips.findIndex((x) => x.id === t.id);
+    if (i >= 0) trips[i] = t; else trips.push(t);
+    if (undoSnap && (undoSnap.all || undoSnap.id === t.id)) undoSnap = null; // undo would now undo the other phone's work too
+    store.set('tp.trips', trips);
+    sync.changed = true;
+  }
+  async function runSync() {
+    if (sync.busy) { sync.again = true; return; }
+    const ok = await canSync();
+    if (!ok) { sync.state = ok === null || !T.online() ? 'offline' : 'off'; drawSync(); return; }
+    if (!T.online()) { sync.state = 'offline'; drawSync(); return; }
+    if (dialogOpen()) { syncSoon(4000); return; } // never swap a trip out from under an open form
+    sync.busy = true; sync.state = 'busy'; sync.changed = false; drawSync();
+    try {
+      const remote = new Map((await call({ op: 'trips.list' })).trips.map((x) => [x.id, x.sha]));
+      // An empty list after trips were shared means the store was lost or swapped, not that every trip was deleted:
+      // keep them all here and send them again.
+      if (!remote.size && Object.keys(syncRecs).length) { syncRecs = {}; saveRecs(); }
+      for (const t of trips.slice()) {
+        const rec = syncRecs[t.id], dirty = !rec || asText(t) !== rec.base, rsha = remote.get(t.id);
+        if (rec && !rsha) { // deleted on the other phone
+          if (!dirty) { trips = trips.filter((x) => x.id !== t.id); delete syncRecs[t.id]; store.set('tp.trips', trips); sync.changed = true; continue; }
+          delete syncRecs[t.id];
+        }
+        if (rec && rsha && rsha !== rec.sha) { // saved on the other phone
+          const d = await call({ op: 'trips.get', id: t.id });
+          const theirs = normTrip(d.trip);
+          if (!dirty) { replaceLocal(theirs); syncRecs[t.id] = { sha: d.sha, base: asText(theirs) }; continue; }
+          const merged = mergeTrips(JSON.parse(rec.base), t, theirs);
+          replaceLocal(merged); syncRecs[t.id] = { sha: d.sha, base: asText(theirs) };
+          await push(merged); continue;
+        }
+        if (dirty) await push(t);
+      }
+      for (const id of Object.keys(syncRecs)) { // deleted on this phone
+        if (trips.some((t) => t.id === id)) continue;
+        if (remote.has(id)) await call({ op: 'trips.delete', id });
+        delete syncRecs[id];
+      }
+      for (const [id] of remote) { // new on the other phone
+        if (trips.some((t) => t.id === id) || syncRecs[id]) continue;
+        const d = await call({ op: 'trips.get', id });
+        const theirs = normTrip(d.trip);
+        replaceLocal(theirs); syncRecs[id] = { sha: d.sha, base: asText(theirs) };
+      }
+      saveRecs();
+      sync.state = 'ok'; sync.at = Date.now(); sync.error = ''; store.set('tp.tripsync.at', sync.at);
+    } catch (e) {
+      saveRecs();
+      // A TypeError is the network itself (no signal, or Wi-Fi that is not really online), not the relay saying no.
+      sync.state = !T.online() || e instanceof TypeError ? 'offline' : 'error'; sync.error = e.message || 'Something went wrong.';
+      if (e.status === 501) sync.can = false;
+    } finally {
+      sync.busy = false;
+    }
+    if (sync.changed && tripsVisible() && !dialogOpen()) render(); else drawSync();
+    if (sync.again) { sync.again = false; syncSoon(500); }
+  }
+  function syncText() {
+    if (sync.state === 'off') return T.relayReady() ? 'Kept on this phone. Your relay needs the trips update to share them (see relay/README.md).' : 'Kept on this phone only. To share trips between phones, set up the request relay in Settings.';
+    if (sync.state === 'busy') return 'Syncing with your other phone…';
+    if (sync.state === 'offline') return 'Can’t reach the internet just now. Changes are saved here and sync when you are back online.';
+    if (sync.state === 'error') return 'Could not sync just now: ' + sync.error + ' Changes are saved here and will try again.';
+    if (!sync.at) return 'Shared between your phones.';
+    const m = Math.round((Date.now() - sync.at) / 60000);
+    return 'Shared between your phones. Synced ' + (m < 1 ? 'just now' : m < 60 ? m + ' min ago' : 'at ' + new Date(sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) + '.';
+  }
+  function syncLine() {
+    const p = mk('p', 'fine sync-note ' + sync.state, syncText()); p.id = 'trip-sync'; p.setAttribute('role', 'status');
+    return p;
+  }
+  function drawSync() { const p = $('trip-sync'); if (p) { p.textContent = syncText(); p.className = 'fine sync-note ' + sync.state; } }
+
   /* ---------- maps ---------- */
   const maps = {};
   function dropMap(key) { if (maps[key]) { try { maps[key].remove(); } catch (e) { /* gone */ } delete maps[key]; } }
@@ -282,7 +441,7 @@
         const pin = L.marker([s.lat, s.lon], { icon: L.divIcon({ className: cls, html: '<span>' + (k + 1) + '</span>', iconSize: [34, 34], iconAnchor: [17, 17] }), title: (k + 1) + ': ' + s.name, keyboard: true }).addTo(m);
         if (onPin) pin.on('click', () => onPin(s));
       });
-      const fit = () => { m.invalidateSize(); m.fitBounds(L.latLngBounds(pts.map((s) => [s.lat, s.lon])), { padding: [36, 36], maxZoom: 16 }); };
+      const fit = () => { if (maps[key] !== m) return; m.invalidateSize(); m.fitBounds(L.latLngBounds(pts.map((s) => [s.lat, s.lon])), { padding: [36, 36], maxZoom: 16 }); };
       fit(); setTimeout(fit, 200);
       if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) m.dragging.disable();
     } catch (err) {
@@ -306,8 +465,8 @@
     let m = h.match(/^#\/trip\/([^/]+)\/day\/(\d+)$/);
     if (m) { cur = { page: 'day', id: decodeURIComponent(m[1]), day: parseInt(m[2], 10) }; render(true); return true; }
     m = h.match(/^#\/trip\/([^/]+)$/);
-    if (m) { cur = { page: 'trip', id: decodeURIComponent(m[1]), day: 0 }; render(true); return true; }
-    if (h === '#/trips') { cur = { page: 'list', id: null, day: 0 }; render(true); return true; }
+    if (m) { cur = { page: 'trip', id: decodeURIComponent(m[1]), day: 0 }; render(true); syncSoon(0); return true; }
+    if (h === '#/trips') { cur = { page: 'list', id: null, day: 0 }; render(true); syncSoon(0); return true; }
     return false;
   }
   function backHash() {
@@ -320,7 +479,7 @@
     if (cur.page === 'list') renderList();
     else {
       const trip = tripById(cur.id);
-      if (!trip) { location.hash = '#/trips'; return; }
+      if (!trip) { location.hash = '#/trips'; if (cur.page !== 'list' && sync.changed) showToast('That trip was deleted on the other phone.'); return; }
       if (cur.page === 'trip') renderTrip(trip); else renderDay(trip, Math.min(Math.max(cur.day, 0), trip.days.length - 1));
     }
     if (!fresh) window.scrollTo({ top: y });
@@ -336,7 +495,8 @@
     setHead('Trips', false);
     const box = body(); box.textContent = '';
     box.append(mk('h2', 'view-h', 'Your trips'));
-    box.append(mk('p', 'lede', 'Plan each day as a list of stops, then tick them off as you go. Trips are kept on this phone for now.'));
+    box.append(mk('p', 'lede', 'Plan each day as a list of stops, then tick them off as you go.'));
+    box.append(syncLine());
     const sorted = trips.slice().sort((a, b) => b.start.localeCompare(a.start));
     if (!sorted.length) {
       const e = mk('div', 'empty'); e.append(mk('h2', '', 'No trips yet'), mk('p', '', 'Start one, or load the Chicago trip to try things out.'));
@@ -364,7 +524,7 @@
     box.append(btn('primary wide', '＋ New trip', () => openTripForm(null)));
     const imp = btn('ghost wide', 'Open a trip file', () => $('trip-file').click());
     box.append(imp);
-    box.append(mk('p', 'fine', 'To move a trip to another phone for now, use Save a copy on the trip page, send the file, and open it here. Sharing trips between phones comes next.'));
+    box.append(mk('p', 'fine', 'Save a copy on a trip page writes a file you can keep as a backup or open on any phone.'));
     if (!trips.some((t) => t.sample === 'chicago')) {
       box.append(btn('linkish', 'Load the Chicago trip (for testing)', loadChicago));
     }
@@ -408,7 +568,7 @@
     acts.append(btn('btn-sm', ti >= 0 ? 'Today' : 'Day by day', () => { location.hash = '#/trip/' + encodeURIComponent(trip.id) + '/day/' + Math.max(ti, 0); }));
     acts.append(btn('btn-sm ghost', 'Edit trip', () => openTripForm(trip)));
     acts.append(btn('btn-sm ghost', 'More', () => openTripMore(trip), 'More options for this trip'));
-    head.append(acts);
+    head.append(acts, syncLine());
     box.append(head);
 
     trip.days.forEach((day, di) => {
@@ -705,6 +865,7 @@
       m.on('click', (ev) => { setLoc(ev.latlng.lat, ev.latlng.lng); });
       const centre = sf.lat != null ? [sf.lat, sf.lon] : others.length ? [others[0].lat, others[0].lon] : allLocs()[0] || null;
       setTimeout(() => {
+        if (maps.edit !== m) return;
         m.invalidateSize();
         if (centre) m.setView(centre, sf.lat != null ? 16 : 14); else m.setView([30, 0], 2);
         placePin();
@@ -845,6 +1006,12 @@
     setInterval(() => { if (cur.page === 'day' && !document.hidden && !$('main').querySelector(':focus') && !document.querySelector('dialog[open]')) { const t = tripById(cur.id); if (t && dayDate(t, cur.day) === todayISO()) render(); } }, 60000);
   }
   wire();
+  // Keep in step: soon after opening, when the connection comes back, when the app comes to the front, and every
+  // minute while a Trips page is on screen.
+  window.addEventListener('online', () => syncSoon(500));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncSoon(500); });
+  setInterval(() => { if (tripsVisible() && !document.hidden) runSync(); else drawSync(); }, 60000);
+  syncSoon(3000);
 
-  window.TPTrips = { route, backHash, _test: { schedule, reworkDay, fitIn, travelMin, normTrip } };
+  window.TPTrips = { route, backHash, _test: { schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, sync } };
 })();

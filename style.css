@@ -640,3 +640,7 @@ dialog.map-full[open] { display: flex; flex-direction: column; }
 }
 .undo-bar .btn-sm { flex: none; background: var(--signal); color: var(--on-signal); border-color: var(--signal); min-height: 36px; }
 body.has-mini .undo-bar { bottom: calc(env(safe-area-inset-bottom) + var(--tab-h) + 82px); }
+.sync-note { margin: 0 0 12px; }
+.sync-note.ok::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--st-ready); margin-right: 6px; vertical-align: 1px; }
+.sync-note.error { color: var(--danger); }
+.trip-head .sync-note { margin-top: 10px; }
