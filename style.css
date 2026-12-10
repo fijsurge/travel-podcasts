@@ -586,11 +586,13 @@ dialog.map-full[open] { display: flex; flex-direction: column; }
 .day-t .fine { margin: 0; }
 .day-empty { padding: 4px 2px 8px; }
 .stop-list, .today-list, .sg-list, .sf-results { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
-.stop-row { display: flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px 2px 4px 12px; }
+.stop-row { display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px 2px 4px 8px; }
+.stop-row .tick { width: 36px; height: 36px; }
+.stop-row .tick svg { width: 20px; height: 20px; }
 .stop-row.fixed { border-left: 4px solid var(--signal); }
 .stop-row.done .st-name, .today-row.done .st-name { text-decoration: line-through; color: var(--muted); }
 .stop-row.skipped, .today-row.skipped { opacity: .7; }
-.st-time { width: 4.6rem; flex: none; display: grid; font-size: .92rem; line-height: 1.25; }
+.st-time { width: 4.3rem; flex: none; display: grid; font-size: .92rem; line-height: 1.25; }
 .st-time .est { color: var(--muted); }
 .st-time small { color: var(--muted); font-size: .75rem; }
 .st-main { flex: 1; min-width: 0; text-align: left; background: transparent; border: 0; padding: 8px 0; display: grid; gap: 1px; color: inherit; }
@@ -600,8 +602,8 @@ dialog.map-full[open] { display: flex; flex-direction: column; }
 .st-move .icon-btn { width: 40px; height: 40px; }
 .st-move .icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .st-move .icon-btn:disabled { opacity: .25; }
-.leg { font-size: .8rem; color: var(--muted); padding: 0 0 0 5.4rem; position: relative; }
-.leg::before { content: ""; position: absolute; left: 2.3rem; top: -6px; bottom: -6px; border-left: 2px dotted var(--line); }
+.leg { font-size: .8rem; color: var(--muted); padding: 0 0 0 calc(4.3rem + 52px); position: relative; }
+.leg::before { content: ""; position: absolute; left: 25px; top: -6px; bottom: -6px; border-left: 2px dotted var(--line); }
 .leg.quiet { opacity: .8; }
 .leg.late, .tr-main small.late, .st-time small.late { color: var(--danger); font-weight: 650; }
 .day-chips { margin-bottom: 8px; }
