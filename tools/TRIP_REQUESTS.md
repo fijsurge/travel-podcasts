@@ -103,16 +103,19 @@ plan it was.
 - `time` "HH:MM" (24-hour clock) only where the itinerary gives a time or something is booked; otherwise `part`
   `morning`, `afternoon` or `evening`, or both empty.
 - `dur` in minutes is your best estimate. `fixed: true` is for bookings and travel with a set time.
-- `lat`/`lon` for every place you can pin. Work through these sources in order:
-  1. Photon: `https://photon.komoot.io/api/?q=<name, city>&lat=<lat>&lon=<lon>&limit=5`. It is good with restaurants
-     and shops, and it is free.
-  2. Nominatim, at one request a second, with a User-Agent.
-  3. Wikipedia or Wikidata.
-  4. For a restaurant or shop that none of these list, search the web for its street address, then look up that
-     address with Photon or Nominatim.
+- `lat`/`lon` for every place you can pin. **The cloud session's network blocks Photon, Nominatim and Wikipedia**:
+  try `curl` on one of them once, and if it is refused, do not try the others. Use `WebSearch` and `WebFetch` instead:
+  - Coordinates: when a page you open (the place's site, Wikipedia via search, a listing) states them, give them.
+    Never estimate them.
+  - Street address: **always give it in `where`**, with house number, street, town and postcode, such as
+    `"20-21 Temple Bar, Dublin 2, D02 ET66"`. Take it from the place's own site or a listing. The app turns an
+    address into a pin on the phone, so an exact address is as good as coordinates.
+  - "Add locations" or "pins" requests: send one `edit` op for each stop that has no `lat`/`lon`, with `set` holding
+    `where` (the full street address), `url`, and `lat`/`lon` only when a page states them. Never answer such a
+    request with no ops just because the map sites are blocked.
 
-  Leave `lat`/`lon` out rather than guess, because the app tries again on the phone.
-- `where`: a short address or area, the name Google Maps would find. `notes`: booking references, tips, the
+  Leave `lat`/`lon` out rather than guess.
+- `where`: the street address (see above), or for a park or area, the name Google Maps would find. `notes`: booking references, tips, the
   itinerary's own remarks, kept short.
 - `url`: the place's own website, or its booking or ticket page, so the family can look before they approve. Use the
   official site (or the restaurant's own booking page), never a search result, an aggregator page or a link you have

@@ -748,10 +748,9 @@
     $('dlg-claude').close();
     if (!keep.length && !checks.length) { answered(id, 'Applied none of the changes.'); render(); return; }
     const texts = keep.map((op) => opText(trip, op));
-    const before = new Set(trip.days.flatMap((d) => d.stops.map((x) => x.id)));
     const label = checks.length ? (keep.length ? 'Check saved and ' + keep.length + (keep.length === 1 ? ' change' : ' changes') + ' applied.' : 'Check saved.') : keep.length === 1 ? 'Claude\u2019s change applied.' : keep.length + ' of Claude\u2019s changes applied.';
     commit(trip, label, () => { applyChecks(trip, checks); applyOps(trip, keep); });
-    locateLater(trip, new Set(trip.days.flatMap((d) => d.stops.map((x) => x.id)).filter((x) => !before.has(x))), true);
+    locateLater(trip, null, true);
     answered(id, (checks.length ? 'Saved the check. ' : '') + (texts.length ? 'Applied: ' + texts.join('; ') : 'Applied no changes') + (left.length ? '. Not applied: ' + left.join('; ') : '') + '.');
   }
   // Saves what a check found on each stop (and a website or booking need it turned up), and when the trip was checked.
@@ -1504,19 +1503,34 @@
     if (!a.length || !b.size) return false;
     return a.filter((w) => b.has(w)).length / a.length >= 0.6;
   }
+  // The street part of an address, when it has a house number: "20-21 Temple Bar, Dublin 2" -> "Temple Bar".
+  function streetOf(where) {
+    const part = String(where || '').split(',').map((x) => x.trim()).find((x) => /\d/.test(x) && /[a-z]{3}/i.test(x));
+    if (!part) return '';
+    const st = part.replace(/\b\d+[a-z]?([\-\/]\d+[a-z]?)?\b/gi, ' ').replace(/\s+/g, ' ').trim();
+    return words(st).length ? st : '';
+  }
   async function locateStops(trip, ids) {
     const pinned = trip.days.flatMap((d) => d.stops).filter(hasLoc);
     if (!pinned.length || !T.online()) return 0;
     const near = { lat: pinned.reduce((a, x) => a + x.lat, 0) / pinned.length, lon: pinned.reduce((a, x) => a + x.lon, 0) / pinned.length };
-    const want = trip.days.flatMap((d) => d.stops).filter((s) => !hasLoc(s) && s.kind !== 'travel' && (!ids || ids.has(s.id))).slice(0, 25);
+    const want = trip.days.flatMap((d) => d.stops).filter((s) => !hasLoc(s) && lookable(s) && (!ids || ids.has(s.id))).slice(0, 40);
+    const pause = () => new Promise((r) => setTimeout(r, 350)); // gentle on the free search service
     let found = 0;
     for (const s of want) {
-      const q = words(s.name).join(' ') + (s.where ? ', ' + s.where : '');
+      // 1. The place by name (and its area), kept only when the name clearly matches.
       let list = [];
-      try { list = await photon(q, near); } catch (e) { /* skip */ }
-      const hit = list.find((p) => metres(near, p) < 25000 && sameName(s.name, p.name));
+      try { list = await photon(words(s.name).join(' ') + (s.where ? ', ' + s.where : ''), near); } catch (e) { /* skip */ }
+      let hit = list.find((p) => metres(near, p) < 25000 && sameName(s.name, p.name));
+      // 2. Its street address, as Claude gives it ("20-21 Temple Bar, Dublin 2"): kept when the street matches.
+      const street = streetOf(s.where);
+      if (!hit && street) {
+        await pause();
+        try { list = await photon(s.where, near); } catch (e) { list = []; }
+        hit = list.find((p) => metres(near, p) < 25000 && sameName(street, p.full));
+      }
       if (hit) { s.lat = hit.lat; s.lon = hit.lon; if (!s.where) s.where = hit.full.slice(0, 200); found++; }
-      await new Promise((r) => setTimeout(r, 350)); // gentle on the free search service
+      await pause();
     }
     return found;
   }
@@ -1670,5 +1684,5 @@
   setInterval(() => { if (tripsVisible() && !document.hidden) runSync(); else drawSync(); }, 60000);
   syncSoon(3000);
 
-  window.TPTrips = { route, backHash, _test: { locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
+  window.TPTrips = { route, backHash, _test: { streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
 })();
