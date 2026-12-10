@@ -248,12 +248,12 @@ async function asks(env, data) {
     return reply({ ok: true }, 200);
   }
   if (data.op === 'ask.send') {
-    const kind = ['new', 'change', 'reply', 'episodes', 'check'].includes(data.kind) ? data.kind : 'new';
+    const kind = ['new', 'change', 'reply', 'episodes', 'check', 'slides'].includes(data.kind) ? data.kind : 'new';
     const day = Number.isInteger(data.day) && data.day >= 0 && data.day < 60 ? data.day : -1;
     let text = String(data.text || '').replace(/\r/g, '').trim();
     if (text.length > MAX_ITINERARY_TEXT) return reply({ ok: false, error: 'That is too long to send (about 20,000 characters at most).' }, 413);
     const tripId = data.tripId && TRIP_ID.test(String(data.tripId)) ? String(data.tripId) : '';
-    if (kind === 'check' && !tripId) return reply({ ok: false, error: 'Say which trip to check.' }, 400);
+    if ((kind === 'check' || kind === 'slides') && !tripId) return reply({ ok: false, error: 'Say which trip this is for.' }, 400);
     if (kind === 'episodes' && (!tripId || day < 0)) return reply({ ok: false, error: 'Say which trip and day the episodes are for.' }, 400);
     const file = data.file && /^inbox\/[\w.\-]+$/.test(String(data.file)) ? String(data.file) : '';
     let docText = '';
@@ -262,13 +262,13 @@ async function asks(env, data) {
       if (!doc.ok) return reply({ ok: false, error: doc.error }, 400);
       docText = doc.text;
     }
-    if (!text && !file && !docText && kind !== 'episodes' && kind !== 'check') return reply({ ok: false, error: 'Paste some text, add a document, or give a Google Doc link.' }, 400);
+    if (!text && !file && !docText && kind !== 'episodes' && kind !== 'check' && kind !== 'slides') return reply({ ok: false, error: 'Paste some text, add a document, or give a Google Doc link.' }, 400);
     const open = await gh(env, '/repos/' + TRIPS_REPO + '/issues?labels=' + ASK_LABEL + '&state=open&per_page=' + (MAX_ASKS_OPEN + 1), null, env.TRIPS_TOKEN);
     if (!open.ok) return reply({ ok: false, error: 'The trips key cannot reach the private repository (' + open.status + ').' }, 502);
     if ((await open.json()).length >= MAX_ASKS_OPEN) return reply({ ok: false, error: 'There are already ' + MAX_ASKS_OPEN + ' requests waiting for Claude. Try again once some are answered.' }, 429);
     const one = (v, n) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, n);
     const lines = [
-      'Kind: ' + (kind === 'new' ? 'new trip' : kind === 'change' ? 'change to a trip' : kind === 'episodes' ? 'episodes for a day' : kind === 'check' ? 'check the places' : 'reply'),
+      'Kind: ' + (kind === 'new' ? 'new trip' : kind === 'change' ? 'change to a trip' : kind === 'episodes' ? 'episodes for a day' : kind === 'check' ? 'check the places' : kind === 'slides' ? 'storybook for slides' : 'reply'),
       kind === 'check' && data.auto ? 'Asked by: the automatic check a week before the trip' : null,
       tripId ? 'Trip id: ' + tripId : null,
       kind === 'episodes' ? 'Day: ' + (day + 1) + ' (index ' + day + ' in the trip file)' : null,
@@ -345,7 +345,7 @@ export default {
     try { raw = await req.text(); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
     if (raw.startsWith('TPUPLOAD ')) return upload(env, raw);
     try { data = JSON.parse(raw); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
-    if (data && data.ping) return reply({ ok: true, message: 'Connected.', feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, calendar: !!env.TRIPS_TOKEN, maps: true }, 200);
+    if (data && data.ping) return reply({ ok: true, message: 'Connected.', feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, slides: !!env.TRIPS_TOKEN, calendar: !!env.TRIPS_TOKEN, maps: true }, 200);
     if (data && data.op === 'maps.resolve') {
       const url = await resolveMaps(data.url);
       return url ? reply({ ok: true, url }, 200) : reply({ ok: false, error: 'Could not open that Google Maps link.' }, 400);

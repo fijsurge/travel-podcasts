@@ -93,3 +93,6 @@ only one-off calendar files with an older Worker.
 
 **Google Maps share links:** `maps.resolve` follows a `maps.app.goo.gl` short link (fetching only Google's short-link
 hosts) and returns the full Maps link, so the app can read the place from it.
+
+**Storybook for slides** (`ask.send` with `kind: "slides"` and a trip id) asks Claude for a NotebookLM source
+document for the trip. It stays in the private repository; the ping reports `slides: true`.

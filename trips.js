@@ -90,7 +90,12 @@
       checkAsked: num(t.checkAsked) || undefined, // when a check was last asked for (either phone)
       tz: goodTz(t.tz) || undefined,                // the time zone the trip's times are in (for calendars)
       cal: normCal(t.cal),
+      brief: normBrief(t.brief),                    // Claude's storybook brief for NotebookLM slides
     };
+  }
+  function normBrief(b) {
+    if (!b || typeof b !== 'object' || typeof b.text !== 'string' || !b.text.trim()) return undefined;
+    return { text: b.text.slice(0, 40000), prompt: String(b.prompt || '').slice(0, 4000), at: num(b.at) || Date.now() };
   }
 
   let trips = (store.get('tp.trips', []) || []).map(normTrip);
@@ -347,7 +352,7 @@
   function mergeTrips(base, local, remote) {
     base = base || remote;
     const out = clone(remote);
-    ['name', 'start', 'tz', 'cal'].forEach((f) => { if (asText(local[f]) !== asText(base[f])) { if (local[f] === undefined) delete out[f]; else out[f] = clone(local[f]); } });
+    ['name', 'start', 'tz', 'cal', 'brief', 'checked', 'checkAsked'].forEach((f) => { if (asText(local[f]) !== asText(base[f])) { if (local[f] === undefined) delete out[f]; else out[f] = clone(local[f]); } });
     const bDays = new Set(base.days.map((d) => d.id)), lDays = new Set(local.days.map((d) => d.id));
     out.days = out.days.filter((d) => !(bDays.has(d.id) && !lDays.has(d.id)));
     local.days.forEach((d, i) => { if (!bDays.has(d.id) && !out.days.some((x) => x.id === d.id)) out.days.splice(Math.min(i, out.days.length), 0, { id: d.id, stops: [] }); });
@@ -404,6 +409,7 @@
         store.set('tp.asks.ep', !!(r.ok && r.data && r.data.episodes));
         store.set('tp.maps.ok', !!(r.ok && r.data && r.data.maps));
         store.set('tp.asks.ck', !!(r.ok && r.data && r.data.check));
+        store.set('tp.asks.sl', !!(r.ok && r.data && r.data.slides));
         store.set('tp.cal.ok', !!(r.ok && r.data && r.data.calendar));
         const a = !!(r.ok && r.data && r.data.asks);
         if (a !== canAsk()) { store.set('tp.asks.ok', a); if (tripsVisible() && !dialogOpen()) setTimeout(render, 0); }
@@ -643,7 +649,7 @@
       const c = mk('button', 'cl-card'); c.type = 'button';
       const target = s.tripId && tripById(s.tripId);
       const nClosed = Array.isArray(s.checks) ? s.checks.filter((c) => c && c.status !== 'open').length : 0;
-      const head = Array.isArray(s.checks) ? 'Claude checked the places' + (target && !trip ? ' for ' + target.name : '') + (nClosed ? ': ' + nClosed + ' need a look' : ': all open') : Array.isArray(s.episodes) ? (s.episodes.length === 1 ? 'A new episode is ready' : s.episodes.length + ' new episodes are ready') + (target && !trip ? ' for ' + target.name : '') : s.trip ? 'A new trip from Claude: ' + ((s.trip && s.trip.name) || 'untitled') : (s.ops && s.ops.length ? 'Claude suggests ' + s.ops.length + (s.ops.length === 1 ? ' change' : ' changes') : 'Claude has a question') + (target && !trip ? ' to ' + target.name : '');
+      const head = s.brief ? 'Your storybook for the slides is ready' + (target && !trip ? ': ' + target.name : '') : Array.isArray(s.checks) ? 'Claude checked the places' + (target && !trip ? ' for ' + target.name : '') + (nClosed ? ': ' + nClosed + ' need a look' : ': all open') : Array.isArray(s.episodes) ? (s.episodes.length === 1 ? 'A new episode is ready' : s.episodes.length + ' new episodes are ready') + (target && !trip ? ' for ' + target.name : '') : s.trip ? 'A new trip from Claude: ' + ((s.trip && s.trip.name) || 'untitled') : (s.ops && s.ops.length ? 'Claude suggests ' + s.ops.length + (s.ops.length === 1 ? ' change' : ' changes') : 'Claude has a question') + (target && !trip ? ' to ' + target.name : '');
       c.append(mk('strong', '', head), mk('small', '', (s.summary || '').slice(0, 140) || 'Tap to look it over.'));
       c.addEventListener('click', () => openReview(id));
       box.append(c);
@@ -679,7 +685,7 @@
     const s = rec.s || {};
     cl = { id, s };
     const target = s.tripId ? tripById(s.tripId) : null;
-    $('cl-title').textContent = Array.isArray(s.checks) ? 'Places checked' + (target ? ' for ' + target.name : '') : Array.isArray(s.episodes) ? 'New episodes' + (target ? ' for ' + target.name : '') : s.trip ? 'A new trip from Claude' : 'Claude\u2019s suggestion' + (target ? ' for ' + target.name : '');
+    $('cl-title').textContent = s.brief ? 'Storybook for the slides' : Array.isArray(s.checks) ? 'Places checked' + (target ? ' for ' + target.name : '') : Array.isArray(s.episodes) ? 'New episodes' + (target ? ' for ' + target.name : '') : s.trip ? 'A new trip from Claude' : 'Claude\u2019s suggestion' + (target ? ' for ' + target.name : '');
     $('cl-summary').textContent = s.summary || '';
     const q = $('cl-questions'); q.textContent = '';
     const qs = Array.isArray(s.questions) ? s.questions.filter(Boolean) : [];
@@ -689,7 +695,17 @@
     const warn = (m) => { $('cl-warn').textContent = m; $('cl-warn').hidden = !m; };
     warn('');
     const apply = $('cl-apply');
-    if (Array.isArray(s.episodes)) {
+    if (s.brief) {
+      const b = normBrief(s.brief);
+      if (!b) warn('This storybook came back empty. Ask again.');
+      else {
+        const pre = mk('div', 'brief-peek');
+        pre.textContent = b.text.slice(0, 1200) + (b.text.length > 1200 ? '\u2026' : '');
+        bodyEl.append(mk('p', 'fine', 'Keep it. Then tap Slides to send it to NotebookLM.'), pre);
+      }
+      if (!target) warn('That trip is not on this phone any more.');
+      apply.hidden = !b || !target; apply.textContent = 'Keep it';
+    } else if (Array.isArray(s.episodes)) {
       const ul = mk('div', 'trip-eps');
       s.episodes.forEach((e) => {
         const b = btn('trip-ep', '', () => { $('dlg-claude').close(); location.hash = '#/e/' + encodeURIComponent(e.id); });
@@ -758,6 +774,15 @@
     if (!cl) return;
     const { id, s } = cl;
     if (Array.isArray(s.episodes)) { $('dlg-claude').close(); answered(id, 'Seen the new episodes.'); render(); return; }
+    if (s.brief) {
+      const t = tripById(s.tripId), b = normBrief(s.brief);
+      $('dlg-claude').close();
+      if (!t || !b) { answered(id, 'Could not keep the storybook.'); render(); return; }
+      commit(t, 'Storybook kept.', () => { t.brief = b; });
+      store.set('tp.slides.src', 'claude');
+      answered(id, 'Kept the storybook for slides.');
+      return;
+    }
     if (s.trip) {
       const t = normTrip(Object.assign({}, s.trip, { id: uid('t'), created: Date.now(), updated: Date.now(), sample: undefined, cal: undefined }));
       remember(null, 'Trip added.');
@@ -1202,6 +1227,7 @@
       cb.disabled = waiting; acts.append(cb);
     }
     acts.append(btn('btn-sm ghost', trip.cal && trip.cal.on ? 'Calendar \u2713' : 'Calendar', () => openCal(trip), 'Put this trip in your calendar'));
+    acts.append(btn('btn-sm ghost', 'Slides', () => openSlides(trip), 'Make slides of this trip'));
     acts.append(btn('btn-sm ghost', 'Edit trip', () => openTripForm(trip)));
     acts.append(btn('btn-sm ghost', 'More', () => openTripMore(trip), 'More options for this trip'));
     head.append(acts, syncLine());
@@ -1974,6 +2000,143 @@
 
   // The Calendar sheet for a trip.
   let calTrip = null;
+  /* ---------- slides: the trip, written up for NotebookLM ----------
+   * NotebookLM draws the illustrated decks; it has no way for an app to make them. So the app hands it the trip:
+   * a source document (every day, time, address, booking and the way between stops) and a slide request in the
+   * storybook style the family likes. Claude can write a richer source (a mood for each day, fun facts, the travel
+   * moments), kept on the trip as trip.brief. */
+  const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+  function bearing(a, b) {
+    const r = Math.PI / 180, y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
+    const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
+    return COMPASS[Math.round(((Math.atan2(y, x) / r + 360) % 360) / 45) % 8];
+  }
+  // "12 min walk (0.6 miles northeast)" for the way from a to b.
+  function legWords(a, b) {
+    const info = legInfo(a, b, travelMin(a, b));
+    if (!info || info.quiet) return '';
+    let t = info.text.replace(/\. That is far on foot.*$/, '');
+    if (hasLoc(a) && hasLoc(b) && metres(a, b) > 80) {
+      const mi = metres(a, b) * DETOUR / 1609;
+      t += ' (' + (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' miles ' + bearing(a, b) + ')';
+    }
+    return t;
+  }
+  // Notes without booking references, codes and phone numbers: those are for the trip, not for slides.
+  function slideNotes(t) {
+    return String(t || '').replace(/\s+/g, ' ').split(/(?<=[.;!?])\s+|\s*;\s*/)
+      .filter((x) => x && !/\b(ref|reference|confirmation|conf|booking (no|number|code)|pin|code|ticket (no|number))\b|#\s*\w*\d|\+?\d[\d\s-]{7,}/i.test(x))
+      .join(' ').trim();
+  }
+  // The trip as a plain document for NotebookLM. Only what is on the trip: no guesses.
+  function tripBrief(trip) {
+    const L = ['# ' + trip.name, tripDates(trip) + ' · ' + trip.days.length + (trip.days.length === 1 ? ' day' : ' days'), ''];
+    trip.days.forEach((d, di) => {
+      L.push('## Day ' + (di + 1) + ': ' + dayLabel(dayDate(trip, di), { weekday: 'long', day: 'numeric', month: 'long' }));
+      if (!d.stops.length) { L.push('A free day: nothing planned.', ''); return; }
+      const sch = schedule(d.stops, null);
+      sch.forEach((row, k) => {
+        const s = row.s, prev = k ? d.stops[k - 1] : null;
+        const when = s.time ? clock(hm(s.time)) : s.part ? PARTS[s.part] : 'About ' + clock(row.start);
+        L.push('- ' + when + ': ' + s.name + ' (' + KINDS[s.kind].label.toLowerCase() + ', about ' + durText(durOf(s)) + ')');
+        if (prev) { const lw = legWords(prev, s); if (lw) L.push('  - Getting there from ' + prev.name + ': ' + lw.replace(/^About /, 'about ')); }
+        if (s.where) L.push('  - Address: ' + s.where);
+        const bits = [];
+        if (s.fixed) bits.push('booked for this time');
+        if (s.book === 'needed') bits.push('book ahead');
+        if (s.check && s.check.status === 'open' && s.check.hours) bits.push('open ' + s.check.hours);
+        if (s.check && s.check.status === 'closed') bits.push('closed: ' + (s.check.note || 'for good'));
+        if (bits.length) L.push('  - ' + bits.join('; '));
+        const notes = slideNotes(s.notes);
+        if (notes) L.push('  - Notes: ' + notes);
+        if (s.url) L.push('  - Website: ' + s.url);
+      });
+      L.push('');
+    });
+    return L.join('\n');
+  }
+  // The request to paste into NotebookLM's Slide deck box: the style of the family's favourite decks.
+  function slidePrompt(trip, cast) {
+    const who = String(cast || '').trim();
+    return [
+      'Make an illustrated storybook slide deck of this trip: "' + trip.name + '", ' + tripDates(trip) + '.',
+      'Style: bright, hand-painted storybook art with vintage travel-poster touches: old maps, compasses, luggage tags and postage stamps. Fun and playful, every slide a full illustration.',
+      'Cover: ' + (who ? who + ' as cartoon characters' : 'the travellers as cartoon characters') + ' in front of the first place’s skyline, with the trip name and dates.',
+      'Next: "The Trail Ahead", an illustrated route map of the whole trip.',
+      'Then one or two slides for each day, titled like "Day 2 (Dec 28): …". Show the times, places and addresses, and the walk or ride between stops (minutes, distance and direction). Add a "Vibe Meter" dial with a two-word mood for the day.',
+      'Draw a travel day as a three-panel comic strip: Departure, In Transit, Arrival.',
+      'Add a fun comparison slide where the trip changes place or pace, and a "How to master …" tips slide for one special experience.',
+      'Keep every time, address and booking exactly as in the source. Do not add stops.',
+    ].join('\n');
+  }
+  let slTrip = null;
+  const slWaiting = (trip) => asks.pending.some((p) => p.tripId === trip.id && /: storybook for slides$/.test(p.title));
+  const canSlides = () => canAsk() && store.get('tp.asks.sl', false) === true;
+  const useClaudeBrief = (trip) => !!trip.brief && store.get('tp.slides.src', 'claude') === 'claude';
+  const slideSource = (trip) => (useClaudeBrief(trip) ? trip.brief.text : tripBrief(trip));
+  function slidePromptFor(trip) {
+    const cast = store.get('tp.slides.cast', '');
+    if (useClaudeBrief(trip) && trip.brief.prompt) return trip.brief.prompt + (cast ? '\nThe travellers on the cover: ' + cast + '.' : '');
+    return slidePrompt(trip, cast);
+  }
+  async function copyText(text, done) {
+    $('sl-fallback').hidden = true;
+    try { await navigator.clipboard.writeText(text); showToast(done); return true; } catch (e) { /* below */ }
+    const ta = $('sl-fallback'); ta.hidden = false; ta.value = text; ta.focus(); ta.select();
+    showToast('Copy did not work here. Copy the text from the box.');
+    return false;
+  }
+  function openSlides(trip) {
+    slTrip = trip;
+    $('sl-title').textContent = 'Slides: ' + trip.name;
+    $('sl-cast').value = store.get('tp.slides.cast', '');
+    $('sl-fallback').hidden = true;
+    drawSlides();
+    $('dlg-slides').showModal();
+  }
+  function drawSlides() {
+    const trip = slTrip, b = trip.brief;
+    const src = $('sl-src'); src.textContent = '';
+    src.hidden = !b;
+    if (b) {
+      const cur = useClaudeBrief(trip) ? 'claude' : 'plain';
+      [['claude', 'Claude’s storybook'], ['plain', 'Just the plan']].forEach(([v, text]) => {
+        const c = btn('chip-btn' + (cur === v ? ' on' : ''), text, () => { store.set('tp.slides.src', v); drawSlides(); });
+        c.setAttribute('aria-pressed', cur === v ? 'true' : 'false'); src.append(c);
+      });
+    }
+    const stale = b && trip.updated > b.at + 60000;
+    $('sl-src-note').textContent = useClaudeBrief(trip) ? 'Claude wrote it ' + shortDate(b.at) + '.' + (stale ? ' The trip changed after that.' : '') : 'It uses the plan as it is now.';
+    const cl = $('sl-claude'); cl.textContent = '';
+    if (canSlides()) {
+      const waiting = slWaiting(trip);
+      const a = btn('ghost wide', waiting ? 'Claude is writing the storybook…' : b ? 'Ask Claude for a new storybook' : 'Ask Claude for a storybook', askSlides);
+      a.disabled = waiting; a.dataset.icon = 'sparkles';
+      cl.append(a, mk('p', 'fine', waiting ? 'It takes a few minutes. A card shows when it is ready.' : 'Claude adds a mood for each day and fun facts.'));
+    }
+  }
+  async function askSlides() {
+    const trip = slTrip;
+    if (!canSlides() || slWaiting(trip)) return;
+    try {
+      const title = trip.name + ': storybook for slides', cast = store.get('tp.slides.cast', '');
+      const d = await call({ op: 'ask.send', kind: 'slides', tripId: trip.id, tripName: trip.name, title, text: cast ? 'The travellers on the cover: ' + cast : '' });
+      if (!d.ok) throw new Error(d.error || 'Could not send.');
+      asks.pending.push({ number: d.number, title, at: new Date().toISOString(), tripId: trip.id, local: true });
+      saveAsks(); showToast('Claude is writing the storybook. It takes a few minutes.');
+      drawSlides(); render();
+    } catch (e) { showToast(e instanceof TypeError ? 'Could not reach the relay. Try again when you are online.' : e.message); }
+  }
+  function saveSlideFile() {
+    const trip = slTrip, name = trip.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() + ' - trip for slides.txt';
+    const file = new File([slideSource(trip) + '\n\n---\nSlide request:\n' + slidePromptFor(trip) + '\n'], name, { type: 'text/plain' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: name }).catch(() => {}); return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    showToast('Saved. Add the file to NotebookLM as a source.');
+  }
+  const keepCast = () => store.set('tp.slides.cast', $('sl-cast').value.trim().slice(0, 80));
+
   function openCal(trip) {
     calTrip = trip;
     const z = $('cal-tz');
@@ -2099,6 +2262,10 @@
     $('cal-notes').addEventListener('change', () => calSetting(() => ({ notes: $('cal-notes').checked })));
     $('cal-tz').addEventListener('change', () => { calTrip.tz = goodTz($('cal-tz').value) || undefined; save(calTrip); drawCal(); calPush(); });
     $('cal-file').addEventListener('click', calFile);
+    $('sl-cast').addEventListener('change', keepCast);
+    $('sl-copy-trip').addEventListener('click', () => { keepCast(); copyText(slideSource(slTrip), 'Trip copied. Paste it into NotebookLM.'); });
+    $('sl-copy-ask').addEventListener('click', () => { keepCast(); copyText(slidePromptFor(slTrip), 'Slide request copied.'); });
+    $('sl-file').addEventListener('click', () => { keepCast(); saveSlideFile(); });
     $('dlg-cal').addEventListener('close', () => { if (cur.page !== 'list') render(); });
     $('trip-file').addEventListener('change', () => { const f = $('trip-file').files[0]; $('trip-file').value = ''; if (f) importTrip(f); });
     // A day view left open re-times itself as the clock moves on.
@@ -2113,5 +2280,5 @@
   setInterval(() => { if (tripsVisible() && !document.hidden) runSync(); else drawSync(); }, 60000);
   syncSoon(3000);
 
-  window.TPTrips = { route, backHash, _test: { tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
+  window.TPTrips = { route, backHash, _test: { tripBrief, slidePrompt, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
 })();

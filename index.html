@@ -676,6 +676,30 @@
 </dialog>
 
 <!-- A trip in your calendar: subscribe (updates itself) or save a one-off file -->
+<dialog id="dlg-slides">
+  <form method="dialog" class="sheet">
+    <h2 id="sl-title">Slides</h2>
+    <p class="fine">NotebookLM draws the slides. This gets the trip ready for it.</p>
+    <div class="chips" id="sl-src" role="group" aria-label="What to send"></div>
+    <p class="fine" id="sl-src-note"></p>
+    <label class="field">Who is on the cover? (optional)
+      <input id="sl-cast" type="text" placeholder="Our names" autocomplete="off">
+    </label>
+    <h3 class="sec">In NotebookLM</h3>
+    <ol class="sl-steps">
+      <li><button class="ghost wide" id="sl-copy-trip" type="button">Copy the trip</button>
+        <span class="fine">Add a source, then choose Copied text. Paste it.</span></li>
+      <li><button class="ghost wide" id="sl-copy-ask" type="button">Copy the slide request</button>
+        <span class="fine">Tap the pencil on Slide deck. Paste it there.</span></li>
+    </ol>
+    <a class="btn-sm wide-link" id="sl-open" href="https://notebooklm.google.com/" target="_blank" rel="noopener">Open NotebookLM</a>
+    <textarea id="sl-fallback" rows="5" hidden aria-label="Text to copy" data-mic="off"></textarea>
+    <button class="ghost wide" id="sl-file" type="button">Save the trip as a file</button>
+    <div id="sl-claude"></div>
+    <button class="ghost wide" value="close">Close</button>
+  </form>
+</dialog>
+
 <dialog id="dlg-cal">
   <form method="dialog" class="sheet">
     <h2 id="cal-title">Calendar</h2>

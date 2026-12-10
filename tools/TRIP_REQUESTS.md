@@ -15,7 +15,7 @@ family looks it over in the app and approves it, or not. **Claude never changes 
    issues. They say what was approved, left out or turned down. Add lasting preferences to `profile.md` as short
    bullet points, and never add one-off details.
 3. Read the request. The issue body starts with lines like these:
-   - `Kind: new trip | change to a trip | reply | episodes for a day | check the places`
+   - `Kind: new trip | change to a trip | reply | episodes for a day | check the places | storybook for slides`
    - `Trip id: <id>`: for a change, the trip is `trips/<id>.json`.
    - `Reply to: #<n>`: read issue #n and its comments for what was asked before.
    - `Document: inbox/<file>`: a file in the repository.
@@ -66,6 +66,48 @@ plan it was.
 3. Write the suggestion file with `episodes` (below) in the private repo, then comment on the request and close it
    as usual.
 
+## Storybook for slides (`Kind: storybook for slides`)
+The family makes illustrated slide decks of their trips in Google NotebookLM: storybook art, a cartoon cover of the
+two of them, an illustrated route map, a "Vibe Meter" dial for each day, comic-strip panels for travel days,
+comparison slides ("The Lake vs. the City": the pace, the views, what to wear) and "How to master …" tip slides.
+NotebookLM draws the slides; your job is the **source document** it draws them from, plus the request they paste
+into NotebookLM's Slide deck box. Nothing is published: the brief goes only into the suggestion file.
+
+Read `trips/<id>.json` and `profile.md`. Write `brief.text` in Markdown, in this order:
+1. **The story:** the trip name and dates, and one or two warm, playful sentences about the trip.
+   If the request names the travellers ("The travellers on the cover: …"), use those names. Otherwise say "the two
+   of us".
+2. **The trail ahead:** the places in order, each with its nights or dates, for the route map.
+3. **One section for each day** (`## Day 2 (Sun, Dec 28): <a short, fun title>`):
+   - **Vibe Meter:** a two-word mood, such as "Cozy Explorer" or "Cosmopolitan Glamour".
+   - **Each stop, in order:** the time (as in the app: "7:00 PM", or morning, afternoon, evening), the name and the
+     street address. Add "Booked" when it is fixed, and how to get there from the stop before (minutes, mode,
+     distance and direction, as in "6-minute walk (0.3 miles northwest) across the DuSable Bridge").
+     Then one line, "The vibe:", saying what makes the place special. Each must be a true fact you have checked with
+     `WebSearch`, never invented.
+   - **A travel day** (flights, trains, transfers): three short comic panels, Departure, In Transit and Arrival.
+     Give each one line of what happens and a speech bubble.
+4. **One or two comparisons** where the trip changes place or pace. Give three rows, such as the pace, the views and
+   what to wear, with one short line for each side.
+5. **One "How to master …" slide** for a signature experience, with three tips.
+
+Rules:
+- Keep every time, address and booking exactly as in the trip file. Add no stops.
+- Leave out booking references, prices, phone numbers, and notes that are only practical.
+- Write short lines that can go on a slide. The whole brief is about 1,500 to 4,000 words.
+
+Write `brief.prompt`: the request for NotebookLM's Slide deck box, about 120 to 200 words.
+- Ask for an illustrated storybook deck (bright, hand-painted, with vintage travel-poster touches).
+- Ask for a cover with the travellers as cartoon characters, using their names if given, then the route map.
+- Ask for one or two slides a day, each with its Vibe Meter, comic panels for the travel days, the comparisons, and
+  the tips slide.
+- Ask NotebookLM to keep the times and addresses exactly as written.
+- Suggest an art theme that fits this trip, such as winter lights for December or Irish pub warmth.
+
+Example: `"brief": {"text": "# An Irish Goodbye to 2026\n...", "prompt": "Make an illustrated storybook slide deck ..."}`
+
+Write a one-line `summary`, such as "Storybook ready: 9 days, a Vibe Meter for each, two comic travel days."
+
 ## The suggestion file
 ```json
 {
@@ -85,6 +127,8 @@ plan it was.
 - **A reply to a new-trip suggestion:** send a whole new `trip` again.
 - **Check the places** (`Kind: check the places`): give `tripId`, `checks` and, for closed places, `ops` (see
   "Checking places").
+- **Storybook for slides** (`Kind: storybook for slides`): give `tripId`, `summary` and `brief` (see "Storybook for
+  slides"). Leave out `trip`, `ops` and `questions`.
 - **Episodes for a day:** give `tripId`, `day`, and
   `"episodes": [{"id": "<episode id>", "title": "...", "minutes": 12}]`. Leave out `trip`, `ops` and `questions`.
 

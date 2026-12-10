@@ -33,6 +33,7 @@
     [/^(send|sending)/i, 'send'], [/report a problem|^report/i, 'flag'],
     [/ask claude|ask for something different|bring in an itinerary|import an itinerary|make episodes/i, 'sparkles'],
     [/check places|checking places/i, 'badge-check'],
+    [/^slides|make slides|storybook/i, 'book-open'], [/open notebooklm/i, 'globe'],
     [/running behind|rework/i, 'alarm-clock'], [/fit it back in|better time/i, 'clock'],
     [/mark as visited|^visited/i, 'check'], [/put back on the list|bring back|^undo/i, 'undo-2'], [/^skip/i, 'skip-forward'],
     [/clear all check-offs/i, 'rotate-ccw'], [/missing map pins|search for all of them/i, 'map-pin'],
@@ -61,7 +62,7 @@
     [/by taxi/i, 'car-taxi-front'], [/by car/i, 'car'], [/by bike/i, 'bike'], [/by bus|tram or train/i, 'bus'], [/walk|next door/i, 'footprints'],
   ];
   const FALLBACK = 'chevron-right';
-  const SEL = 'button, a.opt, a.btn-sm, a.map-fab, a.linkish, a.place-link';
+  const SEL = 'button, a.opt, a.btn-sm, a.map-fab, a.linkish, a.place-link, a.wide-link';
   // Content rows and cards (they open something and show their own words) and controls that already draw an icon.
   const SKIP = '.tile > button, .tick, .st-main, .row-title, .cont-card, .hit, .mini-open, .trip-ep, .chip-btn, .ch-list button, .t-btn, .leaflet-container *, .tabbar *, [data-icon="none"]';
   const wordsOf = (el) => {
