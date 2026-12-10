@@ -28,7 +28,7 @@
   const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
 
   // How you get to a stop from the one before (Claude fills this in; you can set it on the stop).
-  const MODES = { walk: { text: 'walk', g: 'walking' }, transit: { text: 'by bus, tram or train', g: 'transit' }, taxi: { text: 'by taxi', g: 'driving' }, car: { text: 'by car', g: 'driving' }, bike: { text: 'by bike', g: 'bicycling' } };
+  const MODES = { walk: { text: 'walk', g: 'walking' }, transit: { text: 'by bus, tram or train', g: 'transit' }, taxi: { text: 'by taxi or ride share', g: 'driving' }, car: { text: 'by car', g: 'driving' }, bike: { text: 'by bike', g: 'bicycling' } };
   function normGo(g) {
     if (!g || typeof g !== 'object') return null;
     const mode = MODES[g.mode] ? g.mode : '', min = num(g.min) && g.min > 0 ? Math.min(600, Math.round(g.min)) : 0, how = String(g.how || '').slice(0, 200);
@@ -121,10 +121,19 @@
   function travelMin(a, b) {
     if (!a || !b) return 0;
     if (b.go && b.go.min) return b.go.min; // a time someone (or Claude) set for this leg
+    if (b.go && b.go.mode && b.go.mode !== 'walk' && hasLoc(a) && hasLoc(b)) return modeMin(a, b, b.go.mode);
     if (a.kind === 'travel' || b.kind === 'travel') return 0;
     if (!hasLoc(a) || !hasLoc(b)) return 10;
     const min = (metres(a, b) * DETOUR / 1000) / WALK_KMH * 60;
     return min < 2 ? 0 : Math.max(5, Math.ceil(min / 5) * 5);
+  }
+  // A rough door-to-door time for a leg in each mode (no paid routing service): city speeds, plus waiting for a bus
+  // or a taxi. Google Maps (the Directions link) gives the real time, which can be typed in on the leg.
+  const MODE_KMH = { transit: 14, taxi: 22, car: 25, bike: 13 }, MODE_WAIT = { transit: 10, taxi: 5, car: 5, bike: 0 };
+  function modeMin(a, b, mode) {
+    const km = metres(a, b) * DETOUR / 1000;
+    if (!MODE_KMH[mode]) return Math.max(5, Math.ceil((km / WALK_KMH * 60) / 5) * 5);
+    return Math.max(5, Math.ceil((km / MODE_KMH[mode] * 60 + MODE_WAIT[mode]) / 5) * 5);
   }
   const wantOf = (s) => (s.time ? hm(s.time) : s.part ? PART_START[s.part] : null);
   // Lays the stops out in order. from = minutes since midnight to start from, or null to start at the first stop's own time.
@@ -993,23 +1002,87 @@
     const g = b.go;
     if (g && (g.mode || g.min)) {
       const m = g.min || minutes;
-      return { text: (m ? m + ' min ' : '') + (g.mode ? MODES[g.mode].text : 'to get here') + (g.how ? ': ' + g.how : '') };
+      return { text: (m ? (g.min ? '' : 'About ') + m + ' min ' : '') + (g.mode ? MODES[g.mode].text : 'to get here') + (g.how ? ': ' + g.how : '') };
     }
     if (!hasLoc(a) || !hasLoc(b)) return { text: 'Walk time unknown: add a location', quiet: true };
     if (!minutes) return { text: 'Right next door' };
-    if (minutes >= LONG_WALK) return { text: (minutes >= 90 ? durText(minutes) : minutes + ' min') + ' walk. That is far on foot: bus or taxi?', warn: true };
+    if (minutes >= LONG_WALK) return { text: (minutes >= 90 ? durText(minutes) : minutes + ' min') + ' walk. That is far on foot: tap to choose a bus or taxi', warn: true };
     return { text: minutes + ' min walk' };
   }
-  function legLine(row, prev) {
+  function legLine(row, prev, trip) {
     if (!prev) return null;
     const li = mk('li', 'leg');
-    if (row.late > 0) { li.classList.add('late'); li.textContent = 'About ' + row.late + ' min late for this'; return li; }
     const info = legInfo(prev, row.s, row.travel);
-    if (!info) return null;
-    li.textContent = info.text;
-    if (info.quiet) li.classList.add('quiet');
-    if (info.warn) li.classList.add('warn');
+    if (!info && !(row.late > 0)) return null;
+    const b = mk('button', 'leg-btn'); b.type = 'button';
+    b.append(mk('span', '', row.late > 0 ? 'About ' + row.late + ' min late for this' + (info ? ' · ' + info.text : '') : info.text));
+    if (info && !info.quiet) b.append(mk('span', 'leg-go', 'Route'));
+    if (row.late > 0) li.classList.add('late');
+    if (info && info.quiet) li.classList.add('quiet');
+    if (info && info.warn) li.classList.add('warn');
+    b.setAttribute('aria-label', 'How to get from ' + prev.name + ' to ' + row.s.name);
+    b.addEventListener('click', () => openLeg(trip, prev, row.s));
+    li.append(b);
     return li;
+  }
+  // The way from one stop to the next: pick walk, bus or train, taxi, car or bike (each with a rough time), open the
+  // route in Google Maps (or a ride-share app), or type in the time Google Maps gave.
+  // Which stops still have no map pin, so they are easy to find and fix.
+  function noPinBox(trip) {
+    const list = [];
+    trip.days.forEach((d, di) => d.stops.forEach((s) => { if (!hasLoc(s) && lookable(s)) list.push({ s, di }); }));
+    if (!list.length) return null;
+    const sec = mk('section', 'nopin-box');
+    sec.append(mk('h3', '', list.length === 1 ? '1 stop has no map pin' : list.length + ' stops have no map pin'));
+    sec.append(mk('p', 'fine', 'Without a pin they are left off the map, and the time to get there is a guess. Tap one to search for it, or paste its Google Maps link.'));
+    const ul = mk('ul', 'nopin-list');
+    list.slice(0, 30).forEach(({ s, di }) => {
+      const li = mk('li');
+      li.append(btn('linkish', s.name, () => openStopForm(trip, di, s), 'Add a map pin for ' + s.name), mk('small', 'fine', ' ' + dayLabel(dayDate(trip, di))));
+      ul.append(li);
+    });
+    sec.append(ul);
+    sec.append(btn('btn-sm ghost', 'Search for all of them', () => { showToast('Searching\u2026'); locateLater(trip, null, false); }));
+    return sec;
+  }
+  function openLeg(trip, a, b) {
+    $('sact-title').textContent = a.name + ' \u2192 ' + b.name;
+    const box = $('sact-opts'); box.textContent = '';
+    const both = hasLoc(a) && hasLoc(b);
+    const cur = b.go && b.go.mode ? b.go.mode : '';
+    const opt = (text, sub, fn, cls) => { const o = mk('button', 'opt' + (cls ? ' ' + cls : '')); o.type = 'button'; o.append(mk('span', '', text)); if (sub) o.append(mk('small', '', sub)); o.addEventListener('click', () => { $('dlg-sact').close(); fn(); }); box.append(o); return o; };
+    if (!both) box.append(mk('p', 'fine', 'One of these stops has no map pin, so times cannot be worked out. Pin it (edit the stop) or set the time below.'));
+    const NAMES = { walk: 'Walk', transit: 'Bus, tram or train', taxi: 'Taxi or ride share', car: 'Car', bike: 'Bike' };
+    Object.keys(NAMES).forEach((m) => {
+      const est = both ? modeMin(a, b, m) : 0;
+      const on = (cur || 'walk') === m;
+      const o = opt((on ? '\u2713 ' : '') + NAMES[m], est ? 'About ' + est + ' min' + (m === 'transit' ? ', with waiting; Google Maps has the timetable' : '') : '', () => {
+        commit(trip, NAMES[m] + ' it is.', () => { b.go = normGo({ mode: m === 'walk' && !b.go ? '' : m, min: 0, how: b.go && b.go.mode === m ? b.go.how : '' }); });
+      }, on ? 'on' : '');
+      o.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const dir = mk('a', 'opt'); dir.href = legUrl(a, b); dir.target = '_blank'; dir.rel = 'noopener';
+    dir.append(mk('span', '', 'Directions in Google Maps'), mk('small', '', 'The route and the real time for ' + (cur ? MODES[cur].text.replace(/^by /, '') : 'walking')));
+    box.append(dir);
+    if (cur === 'taxi' && hasLoc(b)) {
+      const u = mk('a', 'opt'); u.target = '_blank'; u.rel = 'noopener';
+      u.href = 'https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff[latitude]=' + b.lat + '&dropoff[longitude]=' + b.lon + '&dropoff[nickname]=' + encodeURIComponent(b.name);
+      u.append(mk('span', '', 'Book a ride in Uber'), mk('small', '', 'Opens Uber with ' + b.name + ' as the drop-off'));
+      box.append(u);
+    }
+    const row = mk('div', 'leg-time');
+    const inp = mk('input'); inp.type = 'number'; inp.min = '0'; inp.max = '600'; inp.inputMode = 'numeric'; inp.placeholder = 'minutes';
+    inp.value = b.go && b.go.min ? String(b.go.min) : '';
+    inp.setAttribute('aria-label', 'Minutes this leg takes');
+    const set = mk('button', 'btn-sm', 'Set'); set.type = 'button';
+    set.addEventListener('click', () => {
+      const m = parseInt(inp.value, 10) || 0;
+      $('dlg-sact').close();
+      commit(trip, m ? 'Leg set to ' + m + ' min.' : 'Leg time back to the estimate.', () => { b.go = normGo(Object.assign({ mode: cur, how: '' }, b.go, { min: m })); });
+    });
+    row.append(mk('label', 'fine', 'Time from Google Maps:'), inp, set);
+    box.append(row);
+    $('dlg-sact').showModal();
   }
   // "Closed permanently", "Open 12:00 to 23:00", "Book ahead": short notes about a place, for any list.
   const shortDate = (ms) => new Date(ms).toLocaleDateString([], { day: 'numeric', month: 'short' });
@@ -1023,8 +1096,10 @@
     else if (s.book === 'recommended') out.push({ text: 'Booking recommended', cls: 'book' });
     return out;
   }
-  function notesEl(s) {
-    const list = placeNotes(s); if (!list.length) return null;
+  function notesEl(s, pinBadge) {
+    const list = placeNotes(s);
+    if (pinBadge && !hasLoc(s) && lookable(s)) list.unshift({ text: 'No map pin', cls: 'bad' });
+    if (!list.length) return null;
     const p = mk('span', 'place-notes');
     list.forEach((n) => p.append(mk('span', 'pn ' + n.cls, n.text)));
     return p;
@@ -1055,7 +1130,6 @@
   function stopMeta(s) {
     const bits = [KINDS[s.kind].label, durText(durOf(s))];
     if (s.fixed) bits.push('Fixed');
-    if (!hasLoc(s) && s.kind !== 'travel') bits.push('No location');
     return bits.join(' · ');
   }
   function timeCell(row) {
@@ -1095,6 +1169,7 @@
       box.append(mk('p', 'fine check-line', checkWaiting(trip) ? 'Claude is checking that the places are open. It takes a few minutes.' : 'Places checked ' + shortDate(trip.checked) + (closed ? ': ' + closed + (closed === 1 ? ' is' : ' are') + ' closed.' : '.')));
     }
     const eb = episodesBox(trip); if (eb) box.append(eb);
+    const nb = noPinBox(trip); if (nb) box.append(nb);
 
     trip.days.forEach((day, di) => {
       const sec = mk('section', 'day');
@@ -1108,11 +1183,13 @@
       sec.append(dh);
       const ol = mk('ol', 'stop-list');
       sch.forEach((row, k) => {
-        const leg = legLine(row, day.stops[k - 1]); if (leg) ol.append(leg);
+        const leg = legLine(row, day.stops[k - 1], trip); if (leg) ol.append(leg);
         const s = row.s;
         const li = mk('li', 'stop-row' + (s.status !== 'todo' ? ' ' + s.status : '') + (s.fixed ? ' fixed' : ''));
         const main = mk('button', 'st-main'); main.type = 'button';
-        main.append(mk('span', 'st-name', s.name), mk('small', '', (s.status === 'done' ? 'Visited · ' : s.status === 'skipped' ? 'Skipped · ' : '') + stopMeta(s) + (listenFor(trip, s) ? ' · Episode' : '') + placeNotes(s).map((n) => ' · ' + n.text).join('')));
+        main.append(mk('span', 'st-name', s.name));
+        if (!hasLoc(s) && lookable(s)) main.append(mk('span', 'pn bad nopin', 'No map pin'));
+        main.append(mk('small', '', (s.status === 'done' ? 'Visited · ' : s.status === 'skipped' ? 'Skipped · ' : '') + stopMeta(s) + (listenFor(trip, s) ? ' · Episode' : '') + placeNotes(s).map((n) => ' · ' + n.text).join('')));
         if (s.check && s.check.status === 'closed') li.classList.add('closed');
         main.addEventListener('click', () => openStopForm(trip, di, s));
         const mv = mk('div', 'st-move');
@@ -1181,12 +1258,14 @@
       const prevStop = k ? day.stops[k - 1] : null;
       const leg = prevStop && legInfo(prevStop, s, travelMin(prevStop, s));
       if (leg) {
-        const lg = mk('small', 'tr-leg' + (leg.warn ? ' warn' : ''));
-        lg.append(document.createTextNode('From ' + prevStop.name + ': ' + leg.text + ' '));
-        const d = mk('a', '', 'Directions'); d.href = legUrl(prevStop, s); d.target = '_blank'; d.rel = 'noopener';
-        lg.append(d); mid.append(lg);
+        const lg = mk('div', 'tr-leg' + (leg.warn ? ' warn' : ''));
+        lg.append(mk('small', '', 'From ' + prevStop.name + ': ' + leg.text));
+        const acts = mk('span', 'tr-leg-acts');
+        const d = mk('a', 'btn-sm ghost', 'Directions'); d.href = legUrl(prevStop, s); d.target = '_blank'; d.rel = 'noopener';
+        acts.append(d, btn('btn-sm ghost', 'Walk, bus or taxi?', () => openLeg(trip, prevStop, s), 'Choose how to get from ' + prevStop.name + ' to ' + s.name));
+        lg.append(acts); mid.append(lg);
       }
-      const pn = notesEl(s); if (pn) mid.append(pn);
+      const pn = notesEl(s, true); if (pn) mid.append(pn);
       if (s.check && s.check.status === 'closed') li.classList.add('closed');
       if (s.notes) mid.append(mk('small', 'tr-notes', s.notes));
       const lis = listenFor(trip, s), link = linkEl(s);

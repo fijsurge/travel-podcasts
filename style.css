@@ -704,3 +704,23 @@ a.place-link { text-decoration: none; display: inline-flex; align-items: center;
 .check-line { margin: 0 0 10px; }
 .check-line .linkish { font-size: inherit; }
 a.lookup { color: var(--muted); }
+/* legs you can tap, and stops without a pin */
+.leg-btn { all: unset; cursor: pointer; display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 0; }
+.leg-btn:focus-visible { outline: 2px solid var(--ink); border-radius: 6px; }
+.leg-go { font-weight: 700; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.tr-leg { display: grid; gap: 4px; margin: 4px 0; }
+.tr-leg small { color: inherit; }
+.tr-leg-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.tr-leg-acts a.btn-sm { text-decoration: none; display: inline-flex; align-items: center; }
+#sact-opts .opt.on span { font-weight: 800; }
+.leg-time { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0 4px; }
+.leg-time input { width: 6.5em; }
+.nopin { display: inline-block; margin: 2px 0; }
+.nopin-box { border: 1px solid var(--danger); border-radius: 14px; padding: 12px 14px; margin: 0 0 14px; }
+.nopin-box h3 { margin: 0 0 4px; font-size: 1rem; }
+.nopin-list { list-style: none; padding: 0; margin: 8px 0 10px; display: grid; gap: 4px; }
+.nopin-list li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.nopin-list .linkish { text-align: left; padding: 2px 0; }
+.st-main .nopin { justify-self: start; align-self: start; width: fit-content; }
+.nopin-list li { justify-content: flex-start; }
+.nopin-list .linkish { margin: 0; width: auto; display: inline; }
