@@ -625,7 +625,7 @@
       if (walkWatch != null && walkGps) showYou(walkGps);
     } catch (err) {
       box.classList.add('offline');
-      box.textContent = 'The map needs an internet connection the first time. Directions and the stop details below still work.';
+      box.textContent = 'The map needs internet the first time. Directions still work.';
     }
   }
 
@@ -1101,7 +1101,7 @@
     sec.append(mk('h2', '', 'Near you'));
     const retry = (label) => { const b = mk('button', 'ghost small', label); b.type = 'button'; b.addEventListener('click', () => { nearErr = ''; store.set('tp.near', true); locate().then(renderLibrary); renderLibrary(); }); sec.append(b); };
     if (!nearOn()) {
-      sec.append(mk('p', 'sub', 'Finds episodes for the place you are in, and the tour stop you are standing at. Your location stays on this phone.'));
+      sec.append(mk('p', 'sub', 'Finds episodes for where you are. Your location stays on this phone.'));
       retry('Use my location');
       return;
     }
@@ -1256,9 +1256,9 @@
     sec.append(mk('h2', '', 'Welcome'));
     const ul = mk('ul', '', '');
     const li = (head, text) => { const l = mk('li', ''); l.append(mk('strong', '', head + ' '), document.createTextNode(text)); ul.append(l); };
-    if (!installed) li('Put it on your home screen.', 'On iPhone, tap Share in Safari, then Add to Home Screen. In Chrome on Android, open the menu and choose Add to Home screen. It then opens like any other app.');
-    li('Ask for what you need.', 'The Create tab sends a request for an overview, a walking tour or a deep dive. It is written and voiced within a few hours.');
-    li('Save before you leave Wi-Fi.', 'Under Get ready for a trip, tap Save for the trip. Everything for that place then plays with no signal, maps included.');
+    if (!installed) li('Put it on your home screen.', 'iPhone: Share, then Add to Home Screen. Android: menu, then Add to Home screen.');
+    li('Ask for what you need.', 'Use the Create tab. A new episode is ready in a few hours.');
+    li('Save before you leave Wi-Fi.', 'Tap Save for the trip. It then plays with no signal.');
     sec.append(ul);
     const ok = mk('button', 'btn-sm', 'Got it'); ok.type = 'button';
     ok.addEventListener('click', () => { store.set('tp.welcomed', true); renderLibrary(); });
@@ -1419,7 +1419,7 @@
   function renderPlaylists() {
     const ul = $('pl-cards');
     ul.textContent = '';
-    if (!playlists.length) ul.append(mk('li', 'fine', 'No playlists yet. Make one for a trip, a commute or a topic, then add episodes with the ⋯ button on any episode.'));
+    if (!playlists.length) ul.append(mk('li', 'fine', 'No playlists yet. Add episodes with the ⋯ button on any episode.'));
     playlists.forEach((p) => {
       const li = mk('li', 'card');
       const first = p.items.map(epById).find(Boolean);
@@ -1769,7 +1769,7 @@
   function etaText(state) {
     if (state === 'queued') return 'Saved on this phone. It sends as soon as you are online.';
     const c = runClock();
-    if (c.running) return 'Claude is checking requests right now. Writing takes about 5 to 15 minutes, then the audio takes 25 to 40.';
+    if (c.running) return 'Claude is on it. Text in about 15 minutes, audio about 30 minutes later.';
     return 'Claude\u2019s next check is at ' + clockText(c.at) + ', in ' + untilText(c.wait) + '. Then about 5 to 15 minutes to write and 25 to 40 for the audio.';
   }
   function tickEta() { document.querySelectorAll('[data-eta]').forEach((el) => { el.textContent = etaText(el.dataset.eta); }); }
@@ -1843,7 +1843,7 @@
     } catch (err) {
       // GitHub only allows a few anonymous lookups an hour per network, and a ship's Wi-Fi shares one network
       if (cached && cached.items) drawRequests(cached.items, 'Could not reach GitHub just now. This is the list from ' + new Date(cached.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '. Tap Check again later.');
-      else drawRequests([], 'Could not load your requests just now. GitHub limits lookups on shared Wi-Fi. Tap Check again in a few minutes.');
+      else drawRequests([], 'Could not load your requests. Tap Check again in a few minutes.');
     }
   }
 
@@ -2712,7 +2712,7 @@
       showToast('Audio for this part is ' + STATE_TEXT[chapterState(ep, chIdx)] + '. Choose "Always use my phone\'s voice" in Settings to listen now.');
       return;
     }
-    if (!play.warned) { play.warned = true; showToast('This part uses your phone voice, which stops when you leave the app. Natural audio is still being made for it.'); }
+    if (!play.warned) { play.warned = true; showToast('Phone voice for now; it stops if you leave the app. Better audio is coming.'); }
     start(Math.min(idx, Math.max(0, units.length - 1)));
   }
 
@@ -2722,6 +2722,52 @@
     setPlayingUi(); unlockScreen(); remember(false);
   }
   function toggle() { playing ? pause() : play(); }
+
+  /* ---------- read aloud: any text on screen, in the phone voice (pauses an episode that is playing) ----------
+   * say(text, button): the button shows it is reading and a second tap stops it. speakBtn() makes such a button. */
+  let sayBtn = null, sayToken = 0;
+  function sayDone(my) {
+    if (my !== sayToken) return;
+    if (sayBtn) { sayBtn.setAttribute('aria-pressed', 'false'); sayBtn.setAttribute('aria-label', sayBtn.dataset.label || 'Read aloud'); }
+    sayBtn = null;
+  }
+  function stopSay() { const was = !!sayBtn; sayToken++; if (synth && was) synth.cancel(); sayDone(sayToken); return was; }
+  function say(text, b) {
+    if (!synth) { showToast('This phone cannot read aloud.'); return; }
+    const again = sayBtn && sayBtn === b;
+    stopSay();
+    if (again) return;
+    text = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    if (playing) pause();
+    synth.cancel();
+    const my = ++sayToken;
+    sayBtn = b || null;
+    if (b) { b.setAttribute('aria-pressed', 'true'); b.setAttribute('aria-label', 'Stop reading'); }
+    // Short pieces: some phones stop a long utterance part way through.
+    const parts = [];
+    (text.match(/[^.!?]+[.!?]*\s*/g) || [text]).forEach((p) => { if (parts.length && (parts[parts.length - 1] + p).length < 180) parts[parts.length - 1] += p; else parts.push(p); });
+    const v = currentVoice();
+    setTimeout(() => {
+      if (my !== sayToken) return;
+      parts.forEach((p, i) => {
+        const u = new SpeechSynthesisUtterance(pronounce(p.trim()));
+        if (v) { u.voice = v; u.lang = v.lang; }
+        u.rate = settings.rate;
+        if (i === parts.length - 1) u.onend = () => sayDone(my);
+        u.onerror = () => sayDone(my);
+        synth.speak(u);
+      });
+    }, 60);
+  }
+  function speakBtn(getText, label) {
+    const b = mk('button', 'say-btn');
+    b.type = 'button'; b.dataset.icon = 'volume-2'; b.dataset.label = label || 'Read aloud';
+    b.setAttribute('aria-label', b.dataset.label); b.setAttribute('aria-pressed', 'false'); b.title = b.dataset.label;
+    b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); say(typeof getText === 'function' ? getText() : getText, b); });
+    return b;
+  }
+  document.addEventListener('close', () => stopSay(), true); // closing a sheet stops reading it
 
   function skip(n) {
     const i = Math.min(Math.max(0, idx + n), Math.max(0, units.length - 1));
@@ -3149,7 +3195,7 @@
   /* ---------- start up ---------- */
   async function init() {
     // The trip planner (trips.js) uses these; it loads after this file.
-    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, relayUrl: () => relay().url, episodes: () => library, stopsOf, refreshLibrary: () => loadLibrary().then(renderLibrary) };
+    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, relayUrl: () => relay().url, say, stopSay, speakBtn, episodes: () => library, stopsOf, refreshLibrary: () => loadLibrary().then(renderLibrary) };
     wire(); buildSpeedButtons(); bindMediaKeys();
     if (synth) {
       loadVoices();

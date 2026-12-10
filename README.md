@@ -13,6 +13,15 @@ Limits of browser speech: some phones pause speech when the screen locks. The ap
 lock-screen controls to help, and can keep the screen on, but plugging in and leaving the screen on is the safest
 setup for a long drive.
 
+## Easy to read, little typing
+- **Settings > Reading:** text size, font (Atkinson, Lexend or the phone's own), wider spacing and a background tint.
+  Saved on that phone.
+- Every button has an icon. Every sheet has a **read aloud** button by its title; the day view reads the day or a
+  stop aloud.
+- Text boxes have a **microphone** to speak instead of typing (where the browser allows; otherwise use the
+  keyboard's microphone). Place search forgives spelling mistakes.
+- The rules for keeping it this way are in `CLAUDE.md`.
+
 ## Plan a trip
 The **Trips** tab holds trips: days, each a list of stops (sights, meals, bookings, travel). A stop can have a clock
 time or just "morning/afternoon/evening", a length, a map pin, and a **Fixed** mark for bookings that can't move.

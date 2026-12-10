@@ -1,0 +1,74 @@
+# The P&P Travels (travel-podcasts)
+
+A phone web app (PWA on GitHub Pages, no build step): narrated travel episodes plus a trip planner. Plain HTML,
+CSS and JavaScript; works offline through `sw.js`.
+
+- `index.html`: every screen and sheet (dialog). `style.css`: all styling.
+- `ui.js`: icons, Reading settings, microphone buttons, read-aloud on sheets (loads first).
+- `app.js`: episodes, player, library, Create tab, settings. Exposes `window.TP` to the other scripts.
+- `trips.js`: the Trips tab (planning, sync, Claude's suggestions, calendars).
+- `relay/worker.js`: the optional Cloudflare Worker (requests, trip sharing, calendar feeds). See relay/README.md.
+- `tools/`: episode build and audio scripts, `STYLE.md` (episode writing), `TRIP_REQUESTS.md`, `icons.py`.
+
+When a shipped file is added or renamed, add it to `SHELL` in `sw.js`. Bump `CACHE` in `sw.js` with every change
+to a shipped file, so phones pick up the new version.
+
+## Accessibility: reading and writing ease (applies to every change)
+
+People who use this app have dyslexia and dysgraphia. Every screen, button and message must be easy to read and
+must not require much typing. Treat these as requirements, not polish.
+
+### Words on screen
+- **Short.** One short sentence per hint, about 12 words or fewer. Put the action word first ("Tap Find to search").
+  Leave background and edge cases out of the UI: they go in a README, or behind "More about this".
+- **Plain.** Everyday words, no jargon, no abbreviations that need decoding. Say the same thing the same way every
+  time (one name for one action, e.g. always "Stop", never sometimes "Place").
+- **No italics, no ALL CAPS, no justified text, no underlined words that are not links.** Use `<strong>` for emphasis.
+- **Numbers the same way everywhere:** times through `clock()` ("7:00 PM"), lengths through `durText()` ("1 h 30 min").
+- **Hint text (`.fine`) stays readable:** `--muted` is a dark grey, `.fine` is .95rem. Nothing below .85rem.
+  Never lighten `--muted` or shrink `.fine`.
+- Never rely on colour alone: a red badge also says what is wrong in words.
+
+### Sizes, fonts and spacing
+- **All font sizes in `rem`,** so the Reading settings (Settings > Reading, `tp.reading`) scale the whole app.
+  No `px` font sizes. Layouts must hold at the largest size (125%) and with wider spacing: let rows wrap, never
+  fix heights around text, and check a 360px-wide phone.
+- Fonts come from `--sans` (Atkinson Hyperlegible Next by default; Lexend or the phone's own via settings) and
+  `--serif` for headings. Don't hard-code a font family elsewhere.
+- Background colours come from `--bg`, `--surface`, `--raised` and `--line`, so the background tints work. Don't
+  hard-code light backgrounds.
+
+### Icons on every button
+- **Every button has an icon beside its words.** `ui.js` adds it automatically from the button's words
+  (`ICON_RULES`), including buttons the scripts create later. When you add a button:
+  1. Check its words match a rule (the console logs `ui.js: no icon rule for "..."` if not), or add a rule, or set
+     `data-icon="lucide-name"` on it.
+  2. If the icon is new, run `python3 tools/icons.py <lucide-static>/icons` to rebuild `icons/sprite.svg`
+     (instructions at the top of that script). Icons are Lucide (https://lucide.dev/icons), nothing else.
+- Buttons that are values to choose from (stop numbers, speeds, dates) show the value, not an icon.
+- Same action, same icon, everywhere (Delete is always `trash-2`, Edit always `pencil`, Close/Cancel always `x`).
+- Icon-only buttons (`✕`, `⋯`, arrows) must have an `aria-label`. Content rows and cards that open something
+  (episode tiles, stop rows) carry no action icon; they are listed in `SKIP` in `ui.js` or use `data-icon="none"`.
+- Keep buttons in the same place from screen to screen; people learn where things are, not what they say.
+
+### Read aloud
+- Every sheet (dialog) has a read-aloud button beside its title (added by `ui.js`); keep sheets as `.sheet > h2`.
+- Text that matters on a page outside a sheet gets its own button: `TP.speakBtn(() => text, 'Read ... aloud')`
+  (see the day view and trip page). Write the spoken text for the ear: full words ("15 minutes", not "15 min").
+- Reading aloud uses the phone voice and speed from Settings and pauses an episode that is playing.
+
+### Typing as little as possible
+- **Prefer choosing to typing:** selects, chips, suggestions from places already known, taps on the map.
+- **Every text field can be spoken into.** `ui.js` adds a microphone button to text inputs and textareas where the
+  browser can listen; elsewhere the hint says to use the keyboard's microphone. Don't block it: only use
+  `data-mic="off"` for codes, keys and addresses that must be exact.
+- **Spelling never has to be right.** Search matches loosely (see `fuzzyKnown()` and the retry in `findPlace()` in
+  trips.js). New searches should do the same. Claude (Ask Claude) is the forgiving path for free text.
+- **Photo or paste instead of typing** wherever a document exists (bookings, itineraries).
+- **Mistakes cost nothing:** every change can be undone, drafts are kept, nothing times out while typing, and
+  long forms show the essentials first.
+
+### Checking a change
+Look at it on a 390px-wide screen at the Standard and the Largest text size, with wider spacing and a tint on,
+in light and dark mode. Make sure every new button has an icon, and read every new sentence aloud once. If it is
+long or awkward spoken, it is too long on screen.
