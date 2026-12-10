@@ -27,6 +27,20 @@
   const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
 
+  // How you get to a stop from the one before (Claude fills this in; you can set it on the stop).
+  const MODES = { walk: { text: 'walk', g: 'walking' }, transit: { text: 'by bus, tram or train', g: 'transit' }, taxi: { text: 'by taxi', g: 'driving' }, car: { text: 'by car', g: 'driving' }, bike: { text: 'by bike', g: 'bicycling' } };
+  function normGo(g) {
+    if (!g || typeof g !== 'object') return null;
+    const mode = MODES[g.mode] ? g.mode : '', min = num(g.min) && g.min > 0 ? Math.min(600, Math.round(g.min)) : 0, how = String(g.how || '').slice(0, 200);
+    return mode || min || how ? { mode, min, how } : null;
+  }
+  // What a check of the place found: still open, closed for good, or not sure; its hours on the trip's days.
+  function normCheck(c) {
+    if (!c || typeof c !== 'object' || !['open', 'closed', 'unsure'].includes(c.status)) return null;
+    const at = num(c.at) || Date.parse(c.at) || Date.now();
+    return { status: c.status, at, hours: String(c.hours || '').slice(0, 160), note: String(c.note || '').slice(0, 240) };
+  }
+  const goodUrl = (u) => (/^https?:\/\/[^\s"<>]+$/i.test(String(u || '').trim()) ? String(u).trim().slice(0, 500) : '');
   function normStop(s) {
     s = s || {};
     const lat = num(s.lat), lon = num(s.lon);
@@ -44,6 +58,10 @@
       notes: String(s.notes || '').slice(0, 1000),
       status: s.status === 'done' || s.status === 'skipped' ? s.status : 'todo',
       at: num(s.at),
+      url: goodUrl(s.url),
+      book: s.book === 'needed' || s.book === 'recommended' ? s.book : '',
+      go: normGo(s.go),
+      check: normCheck(s.check),
     };
   }
   function normTrip(t) {
@@ -57,6 +75,8 @@
       created: num(t.created) || Date.now(),
       updated: num(t.updated) || Date.now(),
       sample: t.sample === 'chicago' ? 'chicago' : undefined,
+      checked: num(t.checked) || undefined,      // when Claude last checked the places
+      checkAsked: num(t.checkAsked) || undefined, // when a check was last asked for (either phone)
     };
   }
 
@@ -100,6 +120,7 @@
   // Minutes to get from a to b on foot. A "travel" stop (a cab, a ferry) carries its own time, so legs touching it are free.
   function travelMin(a, b) {
     if (!a || !b) return 0;
+    if (b.go && b.go.min) return b.go.min; // a time someone (or Claude) set for this leg
     if (a.kind === 'travel' || b.kind === 'travel') return 0;
     if (!hasLoc(a) || !hasLoc(b)) return 10;
     const min = (metres(a, b) * DETOUR / 1000) / WALK_KMH * 60;
@@ -354,6 +375,7 @@
         // Only a relay that knows "ask." requests may get them: an older one would file the text as a public episode request.
         store.set('tp.asks.ep', !!(r.ok && r.data && r.data.episodes));
         store.set('tp.maps.ok', !!(r.ok && r.data && r.data.maps));
+        store.set('tp.asks.ck', !!(r.ok && r.data && r.data.check));
         const a = !!(r.ok && r.data && r.data.asks);
         if (a !== canAsk()) { store.set('tp.asks.ok', a); if (tripsVisible() && !dialogOpen()) setTimeout(render, 0); }
       }
@@ -570,6 +592,7 @@
         }
       }
       saveAsks();
+      autoCheck();
       if (fresh) showToast(fresh === 1 ? 'Claude\u2019s suggestion is ready.' : fresh + ' suggestions from Claude are ready.');
       if (before !== asText([asks.pending, Object.keys(asks.suggestions)]) && tripsVisible() && !dialogOpen()) render();
     } catch (e) { /* tried again with the next sync */ }
@@ -590,7 +613,8 @@
       if (trip ? s.tripId !== trip.id : false) return;
       const c = mk('button', 'cl-card'); c.type = 'button';
       const target = s.tripId && tripById(s.tripId);
-      const head = Array.isArray(s.episodes) ? (s.episodes.length === 1 ? 'A new episode is ready' : s.episodes.length + ' new episodes are ready') + (target && !trip ? ' for ' + target.name : '') : s.trip ? 'A new trip from Claude: ' + ((s.trip && s.trip.name) || 'untitled') : (s.ops && s.ops.length ? 'Claude suggests ' + s.ops.length + (s.ops.length === 1 ? ' change' : ' changes') : 'Claude has a question') + (target && !trip ? ' to ' + target.name : '');
+      const nClosed = Array.isArray(s.checks) ? s.checks.filter((c) => c && c.status !== 'open').length : 0;
+      const head = Array.isArray(s.checks) ? 'Claude checked the places' + (target && !trip ? ' for ' + target.name : '') + (nClosed ? ': ' + nClosed + ' need a look' : ': all open') : Array.isArray(s.episodes) ? (s.episodes.length === 1 ? 'A new episode is ready' : s.episodes.length + ' new episodes are ready') + (target && !trip ? ' for ' + target.name : '') : s.trip ? 'A new trip from Claude: ' + ((s.trip && s.trip.name) || 'untitled') : (s.ops && s.ops.length ? 'Claude suggests ' + s.ops.length + (s.ops.length === 1 ? ' change' : ' changes') : 'Claude has a question') + (target && !trip ? ' to ' + target.name : '');
       c.append(mk('strong', '', head), mk('small', '', (s.summary || '').slice(0, 140) || 'Tap to look it over.'));
       c.addEventListener('click', () => openReview(id));
       box.append(c);
@@ -626,7 +650,7 @@
     const s = rec.s || {};
     cl = { id, s };
     const target = s.tripId ? tripById(s.tripId) : null;
-    $('cl-title').textContent = Array.isArray(s.episodes) ? 'New episodes' + (target ? ' for ' + target.name : '') : s.trip ? 'A new trip from Claude' : 'Claude\u2019s suggestion' + (target ? ' for ' + target.name : '');
+    $('cl-title').textContent = Array.isArray(s.checks) ? 'Places checked' + (target ? ' for ' + target.name : '') : Array.isArray(s.episodes) ? 'New episodes' + (target ? ' for ' + target.name : '') : s.trip ? 'A new trip from Claude' : 'Claude\u2019s suggestion' + (target ? ' for ' + target.name : '');
     $('cl-summary').textContent = s.summary || '';
     const q = $('cl-questions'); q.textContent = '';
     const qs = Array.isArray(s.questions) ? s.questions.filter(Boolean) : [];
@@ -656,24 +680,47 @@
           const li = mk('li');
           li.append(mk('span', 't', x.time ? clock(hm(x.time)) : x.part ? PARTS[x.part] : ''));
           const n = mk('span', 'n'); n.append(mk('strong', '', x.name), mk('small', '', stopMeta(x) + (x.notes ? ' \u00b7 ' + x.notes.slice(0, 120) : '')));
+          if (x.go && (x.go.mode || x.go.how)) n.append(mk('small', '', 'Getting there: ' + legInfo({ kind: 'sight' }, x, x.go.min).text));
+          const pn = notesEl(x); if (pn) n.append(pn);
+          const lk = linkEl(x, 'cl-link'); if (lk) n.append(lk);
           li.append(n); ul.append(li);
         });
         bodyEl.append(ul);
       });
       apply.hidden = false; apply.textContent = 'Add this trip';
-    } else if (Array.isArray(s.ops) && s.ops.length) {
+    } else if ((Array.isArray(s.ops) && s.ops.length) || (Array.isArray(s.checks) && s.checks.length)) {
+      const checks = Array.isArray(s.checks) ? s.checks : [], ops = Array.isArray(s.ops) ? s.ops : [];
+      if (checks.length) {
+        // What Claude found about each place: shown as it will be saved on the stops.
+        const cu = mk('ul', 'cl-stops');
+        checks.forEach((c) => {
+          const f = target && findStop(target, c.stopId); if (!f) return;
+          const shown = normStop(Object.assign({}, f.s, { check: c, url: f.s.url || c.url, book: c.book || f.s.book }));
+          const li = mk('li', shown.check && shown.check.status === 'closed' ? 'closed' : '');
+          const n = mk('span', 'n'); n.append(mk('strong', '', f.s.name));
+          const pn = notesEl(shown); if (pn) n.append(pn);
+          const lk = linkEl(shown, 'cl-link'); if (lk) n.append(lk);
+          li.append(n); cu.append(li);
+        });
+        bodyEl.append(mk('h3', 'cl-day', 'What Claude found'), cu);
+        if (ops.length) bodyEl.append(mk('h3', 'cl-day', 'Suggested changes'));
+      }
       if (!target) warn('That trip is not on this phone any more, so these changes cannot be applied.');
       const ul = mk('ul', 'sg-list');
-      s.ops.forEach((op, i) => {
+      ops.forEach((op, i) => {
         const ok = !!target && opOk(target, op);
         const li = mk('li', 'sg-item' + (ok ? '' : ' stale'));
         const lab = mk('label', '');
         const cb = mk('input'); cb.type = 'checkbox'; cb.checked = ok; cb.disabled = !ok; cb.dataset.i = String(i);
         const t = mk('span', ''); t.append(mk('strong', '', target ? opText(target, op) : op.text || 'A change'), mk('small', '', ok ? op.why || '' : 'That stop has changed since Claude looked, so this one is left out.'));
-        lab.append(cb, t); li.append(lab); ul.append(li);
+        const st = op.type === 'add' ? normStop(op.stop) : op.type === 'edit' && op.set ? normStop(Object.assign({ name: '' }, op.set)) : null;
+        lab.append(cb, t); li.append(lab);
+        if (st) { const pn = notesEl(st); const lk = linkEl(st, 'cl-link'); if (pn || lk) { const x = mk('div', 'sg-extra'); if (pn) x.append(pn); if (lk) x.append(lk); li.append(x); } }
+        ul.append(li);
       });
       bodyEl.append(ul);
-      apply.hidden = !target; apply.textContent = s.ops.length > 1 ? 'Apply the ticked changes' : 'Apply';
+      apply.hidden = !target;
+      apply.textContent = checks.length ? (ops.length ? 'Save what Claude found and apply the ticked changes' : 'Save what Claude found') : ops.length > 1 ? 'Apply the ticked changes' : 'Apply';
     } else apply.hidden = true;
     $('cl-reply').textContent = qs.length && apply.hidden ? 'Answer Claude' : 'Ask for something different';
     $('dlg-claude').showModal();
@@ -694,16 +741,55 @@
       return;
     }
     const trip = tripById(s.tripId); if (!trip) return;
+    const checks = Array.isArray(s.checks) ? s.checks : [];
     const boxes = [...$('cl-body').querySelectorAll('input[type=checkbox]')];
     const keep = boxes.filter((c) => c.checked).map((c) => s.ops[+c.dataset.i]);
     const left = boxes.filter((c) => !c.checked && !c.disabled).map((c) => opText(trip, s.ops[+c.dataset.i]));
     $('dlg-claude').close();
-    if (!keep.length) { answered(id, 'Applied none of the changes.'); render(); return; }
+    if (!keep.length && !checks.length) { answered(id, 'Applied none of the changes.'); render(); return; }
     const texts = keep.map((op) => opText(trip, op));
     const before = new Set(trip.days.flatMap((d) => d.stops.map((x) => x.id)));
-    commit(trip, keep.length === 1 ? 'Claude\u2019s change applied.' : keep.length + ' of Claude\u2019s changes applied.', () => applyOps(trip, keep));
+    const label = checks.length ? (keep.length ? 'Check saved and ' + keep.length + (keep.length === 1 ? ' change' : ' changes') + ' applied.' : 'Check saved.') : keep.length === 1 ? 'Claude\u2019s change applied.' : keep.length + ' of Claude\u2019s changes applied.';
+    commit(trip, label, () => { applyChecks(trip, checks); applyOps(trip, keep); });
     locateLater(trip, new Set(trip.days.flatMap((d) => d.stops.map((x) => x.id)).filter((x) => !before.has(x))), true);
-    answered(id, 'Applied: ' + texts.join('; ') + (left.length ? '. Not applied: ' + left.join('; ') : '') + '.');
+    answered(id, (checks.length ? 'Saved the check. ' : '') + (texts.length ? 'Applied: ' + texts.join('; ') : 'Applied no changes') + (left.length ? '. Not applied: ' + left.join('; ') : '') + '.');
+  }
+  // Saves what a check found on each stop (and a website or booking need it turned up), and when the trip was checked.
+  function applyChecks(trip, checks) {
+    if (!checks.length) return;
+    checks.forEach((c) => {
+      const f = findStop(trip, c.stopId); if (!f) return;
+      f.s.check = normCheck(c);
+      if (!f.s.url && goodUrl(c.url)) f.s.url = goodUrl(c.url);
+      if (c.book === 'needed' || c.book === 'recommended') f.s.book = c.book;
+    });
+    trip.checked = Date.now();
+  }
+  // Check places: on request (More menu), and by itself once, a week or less before a trip starts.
+  const canCheck = () => canAsk() && store.get('tp.asks.ck', false) === true;
+  function checkWaiting(trip) { return asks.pending.some((p) => p.tripId === trip.id && /: check the places$/.test(p.title)); }
+  async function askCheck(trip, auto) {
+    if (!canCheck() || checkWaiting(trip)) return false;
+    try {
+      const d = await call({ op: 'ask.send', kind: 'check', auto: !!auto, tripId: trip.id, tripName: trip.name, title: trip.name + ': check the places' });
+      if (!d.ok) throw new Error(d.error || 'Could not send.');
+      asks.pending.push({ number: d.number, title: trip.name + ': check the places', at: new Date().toISOString(), tripId: trip.id, local: true });
+      saveAsks();
+      trip.checkAsked = Date.now(); save(trip);
+      return true;
+    } catch (e) { if (!auto) showToast(e instanceof TypeError ? 'Could not reach the relay. Try again when you are online.' : e.message); return false; }
+  }
+  async function autoCheck() {
+    if (!canCheck()) return;
+    const today = parseISO(todayISO());
+    for (const t of trips) {
+      const days = Math.round((parseISO(t.start) - today) / 864e5);
+      if (days < 1 || days > 7 || t.sample) continue;
+      if (t.checked && Date.now() - t.checked < 5 * 864e5) continue;      // checked recently enough
+      if (t.checkAsked && Date.now() - t.checkAsked < 3 * 864e5) continue; // asked already (on either phone)
+      if (!t.days.some((d) => d.stops.some((s) => s.kind !== 'travel'))) continue;
+      if (await askCheck(t, true)) { showToast('Claude is checking the places for ' + t.name + ' before you go.'); return; }
+    }
   }
   function rejectReview() {
     if (!cl) return;
@@ -898,14 +984,58 @@
     }
   }
 
+  // Google Maps directions from one stop to the next, in the leg's own mode.
+  const placeRef = (s) => (hasLoc(s) ? s.lat + ',' + s.lon : s.where || s.name);
+  const legUrl = (a, b) => 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(placeRef(a)) + '&destination=' + encodeURIComponent(placeRef(b)) + '&travelmode=' + ((b.go && MODES[b.go.mode]) ? MODES[b.go.mode].g : 'walking');
+  const LONG_WALK = 30;
+  // { text, warn } for the way from a to b.
+  function legInfo(a, b, minutes) {
+    if (!a || !b || a.kind === 'travel' || b.kind === 'travel') return null;
+    const g = b.go;
+    if (g && (g.mode || g.min)) {
+      const m = g.min || minutes;
+      return { text: (m ? m + ' min ' : '') + (g.mode ? MODES[g.mode].text : 'to get here') + (g.how ? ': ' + g.how : '') };
+    }
+    if (!hasLoc(a) || !hasLoc(b)) return { text: 'Walk time unknown: add a location', quiet: true };
+    if (!minutes) return { text: 'Right next door' };
+    if (minutes >= LONG_WALK) return { text: (minutes >= 90 ? durText(minutes) : minutes + ' min') + ' walk. That is far on foot: bus or taxi?', warn: true };
+    return { text: minutes + ' min walk' };
+  }
   function legLine(row, prev) {
     if (!prev) return null;
     const li = mk('li', 'leg');
     if (row.late > 0) { li.classList.add('late'); li.textContent = 'About ' + row.late + ' min late for this'; return li; }
-    if (row.s.kind === 'travel' || prev.kind === 'travel') return null;
-    if (!hasLoc(row.s) || !hasLoc(prev)) { li.textContent = 'Walk time unknown: add a location'; li.classList.add('quiet'); return li; }
-    li.textContent = row.travel ? row.travel + ' min walk' : 'Right next door';
+    const info = legInfo(prev, row.s, row.travel);
+    if (!info) return null;
+    li.textContent = info.text;
+    if (info.quiet) li.classList.add('quiet');
+    if (info.warn) li.classList.add('warn');
     return li;
+  }
+  // "Closed permanently", "Open 12:00 to 23:00", "Book ahead": short notes about a place, for any list.
+  const shortDate = (ms) => new Date(ms).toLocaleDateString([], { day: 'numeric', month: 'short' });
+  function placeNotes(s) {
+    const out = [];
+    const c = s.check;
+    if (c && c.status === 'closed') out.push({ text: 'Closed' + (c.note ? ': ' + c.note : ' permanently'), cls: 'bad' });
+    else if (c && c.status === 'open') out.push({ text: (c.hours ? 'Open ' + c.hours : 'Open') + ' \u00b7 checked ' + shortDate(c.at), cls: 'good' });
+    else if (c && c.status === 'unsure') out.push({ text: 'Could not confirm it is open' + (c.note ? ': ' + c.note : ''), cls: 'unsure' });
+    if (s.book === 'needed') out.push({ text: 'Book ahead', cls: 'book' });
+    else if (s.book === 'recommended') out.push({ text: 'Booking recommended', cls: 'book' });
+    return out;
+  }
+  function notesEl(s) {
+    const list = placeNotes(s); if (!list.length) return null;
+    const p = mk('span', 'place-notes');
+    list.forEach((n) => p.append(mk('span', 'pn ' + n.cls, n.text)));
+    return p;
+  }
+  function linkEl(s, cls) {
+    if (!s.url) return null;
+    const a = mk('a', cls || 'btn-sm ghost place-link', s.book ? 'Book' : 'Website');
+    a.href = s.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.setAttribute('aria-label', (s.book ? 'Book ' : 'Website for ') + s.name);
+    return a;
   }
   function stopMeta(s) {
     const bits = [KINDS[s.kind].label, durText(durOf(s))];
@@ -940,6 +1070,13 @@
     head.append(acts, syncLine());
     box.append(head);
     const cb = claudeBox(trip); if (cb) box.append(cb);
+    if (canCheck()) {
+      const line = mk('p', 'fine check-line');
+      const closed = trip.days.flatMap((d) => d.stops).filter((x) => x.check && x.check.status === 'closed').length;
+      line.append(document.createTextNode(checkWaiting(trip) ? 'Claude is checking that the places are open\u2026 ' : trip.checked ? 'Places checked ' + shortDate(trip.checked) + (closed ? ': ' + closed + ' closed. ' : '. ') : 'Places not checked yet. '));
+      if (!checkWaiting(trip)) line.append(btn('linkish', trip.checked ? 'Check again' : 'Check that they are open', async () => { if (await askCheck(trip, false)) { showToast('Claude is checking the places. It takes a few minutes.'); render(); } }));
+      box.append(line);
+    }
     const eb = episodesBox(trip); if (eb) box.append(eb);
 
     trip.days.forEach((day, di) => {
@@ -958,7 +1095,8 @@
         const s = row.s;
         const li = mk('li', 'stop-row' + (s.status !== 'todo' ? ' ' + s.status : '') + (s.fixed ? ' fixed' : ''));
         const main = mk('button', 'st-main'); main.type = 'button';
-        main.append(mk('span', 'st-name', s.name), mk('small', '', (s.status === 'done' ? 'Visited · ' : s.status === 'skipped' ? 'Skipped · ' : '') + stopMeta(s) + (listenFor(trip, s) ? ' · Episode' : '')));
+        main.append(mk('span', 'st-name', s.name), mk('small', '', (s.status === 'done' ? 'Visited · ' : s.status === 'skipped' ? 'Skipped · ' : '') + stopMeta(s) + (listenFor(trip, s) ? ' · Episode' : '') + placeNotes(s).map((n) => ' · ' + n.text).join('')));
+        if (s.check && s.check.status === 'closed') li.classList.add('closed');
         main.addEventListener('click', () => openStopForm(trip, di, s));
         const mv = mk('div', 'st-move');
         const up = btn('icon-btn', '', () => moveStop(trip, di, k, -1), 'Move ' + s.name + ' earlier');
@@ -1023,10 +1161,21 @@
       else if (s.status === 'skipped') when = 'Skipped';
       else if (r) when = (s.time || s.part ? '' : 'About ') + clock(r.start) + (r.late ? ', about ' + r.late + ' min late' : '');
       mid.append(name, mk('small', r && r.late ? 'late' : '', when + ' · ' + stopMeta(s)));
+      const prevStop = k ? day.stops[k - 1] : null;
+      const leg = prevStop && legInfo(prevStop, s, travelMin(prevStop, s));
+      if (leg) {
+        const lg = mk('small', 'tr-leg' + (leg.warn ? ' warn' : ''));
+        lg.append(document.createTextNode('From ' + prevStop.name + ': ' + leg.text + ' '));
+        const d = mk('a', '', 'Directions'); d.href = legUrl(prevStop, s); d.target = '_blank'; d.rel = 'noopener';
+        lg.append(d); mid.append(lg);
+      }
+      const pn = notesEl(s); if (pn) mid.append(pn);
+      if (s.check && s.check.status === 'closed') li.classList.add('closed');
       if (s.notes) mid.append(mk('small', 'tr-notes', s.notes));
-      const lis = listenFor(trip, s);
-      if ((s.status === 'skipped' && !s.fixed) || lis) {
+      const lis = listenFor(trip, s), link = linkEl(s);
+      if ((s.status === 'skipped' && !s.fixed) || lis || link) {
         const row = mk('div', 'tr-acts');
+        if (link) row.append(link);
         if (s.status === 'skipped' && !s.fixed) row.append(btn('btn-sm', 'Fit it back in', () => openFit(trip, di, s)));
         if (lis) { row.append(listenBtn(lis)); row.append(mk('small', 'tr-ep', lis.ep.title)); }
         mid.append(row);
@@ -1121,6 +1270,7 @@
     if (s.status !== 'done' && !s.fixed) opt('Find a better time for it', 'Today or later in the trip', () => openFit(trip, di, s));
     const lis = listenFor(trip, s);
     if (lis) opt('Listen: ' + lis.st.name, lis.ep.title, () => { location.hash = listenHash(lis); });
+    if (s.url) { const w = mk('a', 'opt'); w.href = s.url; w.target = '_blank'; w.rel = 'noopener noreferrer'; w.append(mk('span', '', s.book ? 'Book' : 'Website'), mk('small', '', s.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60))); box.append(w); }
     const a = mk('a', 'opt'); a.href = dirUrl(s); a.target = '_blank'; a.rel = 'noopener'; a.append(mk('span', '', 'Directions'), mk('small', '', 'Opens Google Maps, walking'));
     box.append(a);
     opt('Edit details', '', () => openStopForm(trip, di, s));
@@ -1222,6 +1372,9 @@
     $('sf-q').value = s ? s.where : '';
     $('sf-results').textContent = '';
     $('sf-notes').value = s ? s.notes : '';
+    $('sf-url').value = s ? s.url : '';
+    $('sf-go').value = s && s.go ? s.go.mode : '';
+    $('sf-go-min').value = s && s.go && s.go.min ? s.go.min : '';
     $('sf-err').hidden = true;
     $('sf-del').hidden = !s;
     syncWhere();
@@ -1409,7 +1562,10 @@
       name, kind: $('sf-kind').value, time: $('sf-time').value || '', part: $('sf-time').value ? '' : $('sf-part').value,
       dur: parseInt($('sf-dur').value, 10), fixed: $('sf-fixed').checked, lat: sf.lat, lon: sf.lon,
       where: $('sf-q').value.trim(), notes: $('sf-notes').value.trim(),
+      url: $('sf-url').value.trim(),
+      go: Object.assign({}, stop && stop.go, { mode: $('sf-go').value, min: parseInt($('sf-go-min').value, 10) || 0 }),
     };
+    if ($('sf-url').value.trim() && !goodUrl($('sf-url').value)) { $('sf-err').textContent = 'The link should start with https://'; $('sf-err').hidden = false; return; }
     $('dlg-stop').close();
     commit(trip, stop ? 'Stop saved.' : 'Stop added.', () => {
       if (!stop) { trip.days[di].stops.push(normStop(fields)); return; }

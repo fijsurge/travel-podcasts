@@ -28,6 +28,10 @@ time or just "morning/afternoon/evening", a length, a map pin, and a **Fixed** m
   that chapter; the trip page lists the episodes that cover its stops.
 - **Make episodes for this day:** Claude writes walking-tour episodes for the day's stops (through the private trips
   repository; the episodes are public but never carry dates, hotels, bookings or notes).
+- **Check places:** on a trip, Claude checks that each place is still open, its hours on your dates and whether
+  to book; it also runs by itself about a week before a trip. Closed places come back with an alternative to approve.
+- Stops carry a **website or booking link** (on the day and on Claude's suggestions, before you approve) and how you
+  get there (walk, bus or train, taxi, car, bike) with a **Directions** link that opens Google Maps for that leg.
 - Google Maps share links (maps.app.goo.gl) work in place search: the relay opens them. Stops from Claude without a
   pin are looked up on the phone, and only clear matches are kept; **More > Find missing map pins** does the same.
 - Place search uses OpenStreetMap data (Photon, then Nominatim), only when you tap Find; a Google Maps link helps with places they don't list.

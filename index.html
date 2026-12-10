@@ -548,6 +548,24 @@
     <div class="sf-map" id="sf-map" role="application" aria-label="Map: tap to place the stop"></div>
     <p class="fine" id="sf-where"></p>
     <button class="ghost small" id="sf-clear-loc" type="button" hidden>Remove the location</button>
+    <div class="sf-row">
+      <label class="field">Getting here
+        <select id="sf-go">
+          <option value="">Walk (estimated)</option>
+          <option value="walk">Walk</option>
+          <option value="transit">Bus, tram or train</option>
+          <option value="taxi">Taxi</option>
+          <option value="car">Car</option>
+          <option value="bike">Bike</option>
+        </select>
+      </label>
+      <label class="field">Minutes
+        <input id="sf-go-min" type="number" min="0" max="600" inputmode="numeric" placeholder="auto">
+      </label>
+    </div>
+    <label class="field">Website or booking link
+      <input id="sf-url" type="url" inputmode="url" placeholder="https://...">
+    </label>
     <label class="field">Notes
       <textarea id="sf-notes" rows="2" placeholder="Booking reference, what not to miss"></textarea>
     </label>

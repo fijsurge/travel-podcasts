@@ -683,3 +683,19 @@ body.map-open { overflow: hidden; }
 .trip-ep { display: grid; gap: 2px; width: 100%; text-align: left; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; cursor: pointer; }
 .trip-ep small { color: var(--muted); font-size: .84rem; }
 .tr-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* place notes, links and legs */
+.place-notes { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.pn { font-size: .78rem; font-weight: 650; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); }
+.pn.bad { color: var(--danger); border-color: var(--danger); }
+.pn.good { color: var(--muted); }
+.pn.unsure { color: var(--danger); border-style: dashed; }
+.pn.book { color: var(--ink); border-color: var(--signal); }
+.stop-row.closed .st-name, .today-row.closed .st-name, .cl-stops li.closed strong { text-decoration: line-through; text-decoration-color: var(--danger); }
+.tr-leg { display: block; color: var(--muted); font-size: .8rem; margin: 2px 0; }
+.tr-leg a { color: var(--ink); font-weight: 650; }
+.tr-leg.warn, .leg.warn { color: var(--danger); }
+a.place-link { text-decoration: none; display: inline-flex; align-items: center; }
+.cl-link { justify-self: start; font-size: .85rem; font-weight: 650; color: var(--ink); margin-top: 2px; }
+.sg-extra { display: grid; gap: 4px; padding: 0 12px 8px 46px; }
+.check-line { margin: 0 0 10px; }
+.check-line .linkish { font-size: inherit; }

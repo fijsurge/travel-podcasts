@@ -15,7 +15,7 @@ family looks it over in the app and approves it, or not. **Claude never changes 
    issues. They say what was approved, left out or turned down. Add lasting preferences to `profile.md` as short
    bullet points, and never add one-off details.
 3. Read the request. The issue body starts with lines like these:
-   - `Kind: new trip | change to a trip | reply`
+   - `Kind: new trip | change to a trip | reply | episodes for a day | check the places`
    - `Trip id: <id>`: for a change, the trip is `trips/<id>.json`.
    - `Reply to: #<n>`: read issue #n and its comments for what was asked before.
    - `Document: inbox/<file>`: a file in the repository.
@@ -83,6 +83,8 @@ plan it was.
 - **Change** (`Kind: change to a trip`, or a reply about one): give `tripId` and `ops`, and leave out `trip`.
   Base the ops on the current `trips/<id>.json`. Use its stop ids, and its day indexes, which start at 0.
 - **A reply to a new-trip suggestion:** send a whole new `trip` again.
+- **Check the places** (`Kind: check the places`): give `tripId`, `checks` and, for closed places, `ops` (see
+  "Checking places").
 - **Episodes for a day:** give `tripId`, `day`, and
   `"episodes": [{"id": "<episode id>", "title": "...", "minutes": 12}]`. Leave out `trip`, `ops` and `questions`.
 
@@ -90,7 +92,10 @@ plan it was.
 ```json
 { "name": "Lisbon at New Year", "start": "2026-12-28",
   "days": [ { "stops": [ { "name": "Belém Tower", "kind": "sight", "time": "", "part": "morning", "dur": 60,
-      "fixed": false, "lat": 38.6916, "lon": -9.2160, "where": "Av. Brasília, Lisbon", "notes": "Tickets at the door" } ] } ] }
+      "fixed": false, "lat": 38.6916, "lon": -9.2160, "where": "Av. Brasília, Lisbon", "notes": "Tickets at the door",
+      "url": "https://www.museus.gov.pt/...", "book": "recommended",
+      "go": { "mode": "transit", "min": 30, "how": "Tram 15E from Praça da Figueira" },
+      "check": { "status": "open", "hours": "10:00 to 18:00", "note": "" } } ] } ] }
 ```
 - Every day of the trip is listed in order. A day with nothing planned has an empty `stops` list.
 - `kind`: `sight` (also museums, walks, shops), `meal`, `booking` (anything with a reservation or ticket time), or
@@ -109,8 +114,35 @@ plan it was.
   Leave `lat`/`lon` out rather than guess, because the app tries again on the phone.
 - `where`: a short address or area, the name Google Maps would find. `notes`: booking references, tips, the
   itinerary's own remarks, kept short.
+- `url`: the place's own website, or its booking or ticket page, so the family can look before they approve. Use the
+  official site (or the restaurant's own booking page), never a search result, an aggregator page or a link you have
+  not seen. Give one for every restaurant, bar, museum and anything ticketed where you can find it.
+- `book`: `needed` (sells out, or only by reservation), `recommended`, or leave it out.
+- `go`: how to get to this stop from the one before it. `mode` is `walk`, `transit`, `taxi`, `car` or `bike`; `min` is
+  realistic door-to-door minutes; `how` is a short hint ("Bus 67 from Merrion Square", "DART to Howth"). Give it
+  whenever the way is not an easy walk (more than ~25 minutes on foot, or out of town), and leave it out for short
+  walks: the app works those out itself. Plan days that add up: allow for the travel between stops, and don't put
+  far-apart stops back to back without the time to get there.
+- `check`: when you have checked a place is open (see "Checking places"), `status` `open`, `closed` or `unsure`,
+  `hours` on the trip's dates, and a short `note`. **Check every place when you build a new trip** and leave out or
+  replace any that has closed for good, saying so in `summary`.
 - Keep the itinerary's own order and choices. Where it offers "X or Y", make one stop "X or Y" and say so in its notes.
   Don't invent stops the itinerary doesn't have, unless asked to fill gaps.
+
+### Checking places
+For `Kind: check the places`, and for every place in a new trip, look up each stop that isn't `travel` or lodging:
+- **Closed for good?** Search the web for the place's name and town, and look at its own site, Google or Tripadvisor
+  listings marked "permanently closed", and recent news. A pub or restaurant with no recent reviews or posts is
+  `unsure`, not `open`.
+- **Open when they'll be there?** Its hours on that stop's date, including holiday closures (Christmas, St Stephen's
+  Day, New Year's Day). If it is shut that day, say so in `note` and treat it like a closed place.
+- **Booking?** Set `book` if it needs one, and give `url`.
+
+Write the results as `checks`, one per stop you looked at:
+`"checks": [{"stopId": "…", "status": "open", "hours": "12:00 to 23:30", "note": "", "url": "https://…", "book": "recommended"}]`.
+For each place that is closed, or shut on the day, also add ops: a `remove` (or `skip`) for it and an `add` of a
+nearby alternative like it, with its `url`, `where`, `lat`/`lon` and its own `check`. In `summary` say how many places
+were checked and what needs a look. A request marked "Asked by: the automatic check" works the same way.
 
 ### Ops (changes to an existing trip)
 Each op has `text` (what changes, for example "Add Pastéis de Belém after Belém Tower") and `why` (one short reason).
