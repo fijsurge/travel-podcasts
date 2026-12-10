@@ -1,0 +1,850 @@
+/* Trips: plan a trip as days of stops, tick stops off on the day, and rework the rest of a day when plans slip.
+ * Phase 1 keeps every trip on this phone (localStorage "tp.trips"). Nothing here needs a connection except map
+ * tiles and place search; check-offs and the reshuffle work offline.
+ * Changes the app proposes (reworking a day, fitting a missed stop back in) are shown as suggestions that only
+ * apply when you tap Apply, the same cards Claude's suggestions will use later. Every change can be undone. */
+(() => {
+  'use strict';
+  const T = window.TP;
+  if (!T) return;
+  const { $, mk, store, showToast } = T;
+
+  /* ---------- the data ---------- */
+  const KINDS = {
+    sight: { label: 'Sight', dur: 60 },
+    meal: { label: 'Meal', dur: 75 },
+    booking: { label: 'Booking', dur: 90 },
+    travel: { label: 'Travel', dur: 30 },
+  };
+  const PARTS = { '': 'Any time', morning: 'Morning', afternoon: 'Afternoon', evening: 'Evening' };
+  const PART_START = { morning: 9 * 60, afternoon: 13 * 60, evening: 18 * 60 };
+  const DAY_START = 9 * 60;      // a day with no times starts here
+  const DAY_END = 23 * 60;       // the reshuffle never plans past this
+  const MEAL_DRIFT = 120;        // a meal with a time that would slip more than this is better skipped than eaten at the wrong hour
+  const WALK_KMH = 4.5, DETOUR = 1.3; // straight-line distance times DETOUR, at walking pace
+  const DURS = [15, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, 480];
+
+  const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+
+  function normStop(s) {
+    s = s || {};
+    const lat = num(s.lat), lon = num(s.lon);
+    return {
+      id: String(s.id || uid('s')),
+      name: String(s.name || 'Untitled stop').slice(0, 80),
+      kind: KINDS[s.kind] ? s.kind : 'sight',
+      time: /^\d{2}:\d{2}$/.test(s.time || '') ? s.time : '',
+      part: PARTS[s.part] != null ? s.part || '' : '',
+      dur: num(s.dur) && s.dur > 0 ? Math.round(s.dur) : 0,
+      fixed: !!s.fixed,
+      lat: lat != null && lon != null ? lat : null,
+      lon: lat != null && lon != null ? lon : null,
+      where: String(s.where || '').slice(0, 200),
+      notes: String(s.notes || '').slice(0, 1000),
+      status: s.status === 'done' || s.status === 'skipped' ? s.status : 'todo',
+      at: num(s.at),
+    };
+  }
+  function normTrip(t) {
+    t = t || {};
+    const days = Array.isArray(t.days) && t.days.length ? t.days : [{ stops: [] }];
+    return {
+      id: String(t.id || uid('t')),
+      name: String(t.name || 'Untitled trip').slice(0, 60),
+      start: /^\d{4}-\d{2}-\d{2}$/.test(t.start || '') ? t.start : todayISO(),
+      days: days.slice(0, 60).map((d) => ({ id: String((d && d.id) || uid('d')), stops: ((d && d.stops) || []).map(normStop) })),
+      created: num(t.created) || Date.now(),
+      updated: num(t.updated) || Date.now(),
+      sample: t.sample === 'chicago' ? 'chicago' : undefined,
+    };
+  }
+
+  let trips = (store.get('tp.trips', []) || []).map(normTrip);
+  function save(trip) {
+    if (trip) trip.updated = Date.now();
+    if (!store.set('tp.trips', trips)) showToast('This phone has no free storage for that change.');
+  }
+  const tripById = (id) => trips.find((t) => t.id === id);
+
+  /* ---------- dates and times ---------- */
+  const pad = (n) => String(n).padStart(2, '0');
+  const iso = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  function todayISO() { return iso(new Date()); }
+  const parseISO = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+  const addDays = (s, n) => { const d = parseISO(s); d.setDate(d.getDate() + n); return iso(d); };
+  const dayDate = (trip, i) => addDays(trip.start, i);
+  const dayLabel = (s, opts) => parseISO(s).toLocaleDateString([], opts || { weekday: 'short', day: 'numeric', month: 'short' });
+  const hm = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+  const hhmm = (m) => pad(Math.floor(m / 60) % 24) + ':' + pad(Math.round(m) % 60);
+  const clock = (m) => new Date(2000, 0, 1, 0, Math.round(m)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+  const durText = (m) => (m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : ''));
+  const todayIndex = (trip) => { const i = Math.round((parseISO(todayISO()) - parseISO(trip.start)) / 864e5); return i >= 0 && i < trip.days.length ? i : -1; };
+  function tripDates(trip) {
+    const a = dayLabel(trip.start, { day: 'numeric', month: 'short' });
+    if (trip.days.length === 1) return dayLabel(trip.start, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    return a + ' to ' + dayLabel(dayDate(trip, trip.days.length - 1), { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+
+  /* ---------- planning: when each stop happens ---------- */
+  const durOf = (s) => s.dur || KINDS[s.kind].dur;
+  const hasLoc = (s) => s.lat != null && s.lon != null;
+  function metres(a, b) {
+    const R = 6371000, r = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+    const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(x));
+  }
+  // Minutes to get from a to b on foot. A "travel" stop (a cab, a ferry) carries its own time, so legs touching it are free.
+  function travelMin(a, b) {
+    if (!a || !b) return 0;
+    if (a.kind === 'travel' || b.kind === 'travel') return 0;
+    if (!hasLoc(a) || !hasLoc(b)) return 10;
+    const min = (metres(a, b) * DETOUR / 1000) / WALK_KMH * 60;
+    return min < 2 ? 0 : Math.max(5, Math.ceil(min / 5) * 5);
+  }
+  const wantOf = (s) => (s.time ? hm(s.time) : s.part ? PART_START[s.part] : null);
+  // Lays the stops out in order. from = minutes since midnight to start from, or null to start at the first stop's own time.
+  // A fixed stop with a time always happens at that time (late > 0 says by how much you would miss it);
+  // a flexible stop happens at its time or, if you are running behind, as soon as you get there.
+  // prev = where you are now (the last stop you finished), so the first walk is counted too.
+  function schedule(stops, from, prev) {
+    let cur = from; prev = prev || null;
+    return stops.map((s) => {
+      const travel = prev ? travelMin(prev, s) : 0;
+      const arrive = cur == null ? null : cur + travel;
+      const want = wantOf(s);
+      let start;
+      if (arrive == null) start = want != null ? want : DAY_START;
+      else if (s.fixed && s.time) start = want;
+      else start = want != null ? Math.max(arrive, want) : arrive;
+      const late = arrive != null && s.fixed && s.time ? Math.max(0, arrive - want) : 0;
+      const row = { s, travel, start, end: start + durOf(s), late };
+      cur = row.end; prev = s;
+      return row;
+    });
+  }
+  const todo = (day) => day.stops.filter((s) => s.status === 'todo');
+  const lastDone = (day) => day.stops.filter((s) => s.status === 'done').pop() || null;
+  // When the rest of a day starts: now, once a day under way is today; otherwise when the last finished stop ends
+  // as planned; or null (each stop at its own time) when nothing is done yet.
+  function restFrom(trip, di) {
+    const day = trip.days[di], left = todo(day);
+    if (dayDate(trip, di) === todayISO()) {
+      const first = schedule(left, null)[0];
+      return lastDone(day) || (first && nowMin() > first.start) ? nowMin() : null;
+    }
+    const ld = lastDone(day);
+    if (!ld) return null;
+    const row = schedule(day.stops, null).find((r) => r.s === ld);
+    return row ? row.end : null;
+  }
+
+  /* ---------- suggestions the app makes on the day ---------- */
+  // An op is one change: { type: 'retime' | 'move' | 'place' | 'skip', stopId, ... , text, why }.
+  // Running behind: push flexible times later; when a fixed stop would be missed, move flexible stops before it
+  // to the next day (sights before meals, the latest first), and say so when even that is not enough.
+  function reworkDay(trip, di, from) {
+    const day = trip.days[di], here = lastDone(day);
+    let keep = todo(day);
+    const dropped = [], warnings = [];
+    for (let guard = 0; guard < 60; guard++) {
+      const sch = schedule(keep, from, here);
+      let i = sch.findIndex((x) => x.late > 0);
+      const drift = sch.findIndex((x) => x.s.kind === 'meal' && !x.s.fixed && x.s.time && x.start - hm(x.s.time) > MEAL_DRIFT);
+      if (drift >= 0 && (i < 0 || drift < i)) {
+        dropped.push({ s: keep[drift], meal: sch[drift].start });
+        keep = keep.filter((s) => s !== keep[drift]);
+        continue;
+      }
+      const overrun = i < 0 && sch.length && sch[sch.length - 1].end > DAY_END;
+      if (i < 0 && !overrun) break;
+      if (overrun) i = sch.length;
+      const cands = keep.slice(0, i).filter((s) => !s.fixed);
+      if (!cands.length) {
+        if (!overrun) warnings.push(keep[i].name + ' is fixed at ' + clock(hm(keep[i].time)) + ', and you would get there about ' + sch[i].late + ' min late even with nothing before it.');
+        break;
+      }
+      const pick = cands.filter((s) => s.kind !== 'meal').pop() || cands[cands.length - 1];
+      dropped.push({ s: pick, before: overrun ? null : keep[i] });
+      keep = keep.filter((s) => s !== pick);
+    }
+    const ops = [];
+    schedule(keep, from, here).forEach((x) => {
+      if (x.s.time && !x.s.fixed && x.start !== hm(x.s.time)) {
+        ops.push({ type: 'retime', stopId: x.s.id, to: hhmm(x.start), text: x.s.name + ': ' + clock(hm(x.s.time)) + ' → ' + clock(x.start), why: 'Running behind, so it starts later.' });
+      }
+    });
+    const order = (x) => day.stops.indexOf(x.s);
+    dropped.sort((a, b) => order(a) - order(b)).forEach(({ s, before, meal }) => {
+      if (meal != null) { ops.push({ type: 'skip', stopId: s.id, text: 'Skip ' + s.name, why: 'It would start at ' + clock(meal) + ', more than 2 hours after ' + clock(hm(s.time)) + '.' }); return; }
+      const why = before ? 'No time for it before ' + before.name + ' at ' + clock(hm(before.time)) + '.' : 'No time left for it today.';
+      if (di + 1 < trip.days.length) ops.push({ type: 'move', stopId: s.id, toDay: di + 1, text: 'Move ' + s.name + ' to ' + dayLabel(dayDate(trip, di + 1)), why });
+      else ops.push({ type: 'skip', stopId: s.id, text: 'Skip ' + s.name, why: why + ' This is the last day of the trip.' });
+    });
+    return { ops, warnings };
+  }
+
+  // A missed stop: find the place, today from `from` onwards or on a later day, that adds the least walking,
+  // makes no fixed stop late and ends the day by DAY_END. Returns null when nothing fits.
+  function fitIn(trip, s, di, from) {
+    for (let d = di; d < trip.days.length; d++) {
+      const base = todo(trip.days[d]).filter((x) => x.id !== s.id);
+      const start = d === di ? from : null, here = d === di ? lastDone(trip.days[d]) : null;
+      const loose = Object.assign({}, s, { time: '', part: '', fixed: false, status: 'todo' });
+      let best = null;
+      for (let i = 0; i <= base.length; i++) {
+        const trial = base.slice(0, i).concat([loose], base.slice(i));
+        const sch = schedule(trial, start, here);
+        if (sch.some((x) => x.late > 0) || (sch.length && sch[sch.length - 1].end > DAY_END)) continue;
+        const prev = base[i - 1] || here, next = base[i];
+        const detour = travelMin(prev, loose) + travelMin(loose, next) - (prev && next ? travelMin(prev, next) : 0);
+        const pushed = sch.reduce((a, x) => a + (x.s.time && !x.s.fixed ? Math.max(0, x.start - hm(x.s.time)) : 0), 0);
+        const cost = detour + pushed / 2;
+        if (!best || cost < best.cost) best = { i, cost, sch, prev, next };
+      }
+      if (!best) continue;
+      const at = best.sch[best.i];
+      const where = best.prev && best.next ? 'between ' + best.prev.name + ' and ' + best.next.name : best.prev ? 'after ' + best.prev.name : best.next ? 'before ' + best.next.name : '';
+      const when = d === di ? 'today' : dayLabel(dayDate(trip, d));
+      const ops = [{ type: 'place', stopId: s.id, toDay: d, beforeId: best.next ? best.next.id : null, text: 'Fit ' + s.name + ' in ' + when + ' at about ' + clock(at.start) + (where ? ', ' + where : ''), why: best.cost <= 0 ? 'It adds no extra walking.' : 'It adds about ' + Math.round(best.cost) + ' min.' }];
+      best.sch.forEach((x) => {
+        if (x.s.id !== s.id && x.s.time && !x.s.fixed && x.start !== hm(x.s.time)) ops.push({ type: 'retime', stopId: x.s.id, to: hhmm(x.start), text: x.s.name + ': ' + clock(hm(x.s.time)) + ' → ' + clock(x.start), why: 'Makes room for ' + s.name + '.' });
+      });
+      return { ops, warnings: [] };
+    }
+    return null;
+  }
+
+  function findStop(trip, id) {
+    for (let d = 0; d < trip.days.length; d++) {
+      const i = trip.days[d].stops.findIndex((s) => s.id === id);
+      if (i >= 0) return { d, i, s: trip.days[d].stops[i] };
+    }
+    return null;
+  }
+  function applyOps(trip, ops) {
+    ops.forEach((op) => {
+      const f = findStop(trip, op.stopId); if (!f) return;
+      if (op.type === 'retime') f.s.time = op.to;
+      else if (op.type === 'skip') { f.s.status = 'skipped'; f.s.at = Date.now(); }
+      else if (op.type === 'move' || op.type === 'place') {
+        trip.days[f.d].stops.splice(f.i, 1);
+        Object.assign(f.s, { status: 'todo', at: null, time: '', part: op.type === 'move' ? f.s.part : '' });
+        const list = trip.days[op.toDay].stops;
+        const j = op.beforeId ? list.findIndex((x) => x.id === op.beforeId) : -1;
+        if (j >= 0) list.splice(j, 0, f.s); else list.push(f.s);
+      }
+    });
+  }
+
+  /* ---------- undo: one step back for any change ---------- */
+  let undoSnap = null, undoT = null;
+  function remember(trip, label) {
+    undoSnap = { json: trip ? JSON.stringify(trip) : null, all: trip ? null : JSON.stringify(trips), id: trip && trip.id, label };
+  }
+  function offerUndo(text) {
+    $('trip-undo-text').textContent = text;
+    $('trip-undo').hidden = false;
+    clearTimeout(undoT); undoT = setTimeout(() => { $('trip-undo').hidden = true; }, 9000);
+  }
+  function undo() {
+    if (!undoSnap) return;
+    if (undoSnap.all) trips = JSON.parse(undoSnap.all).map(normTrip);
+    else { const back = normTrip(JSON.parse(undoSnap.json)); const i = trips.findIndex((t) => t.id === back.id); if (i >= 0) trips[i] = back; else trips.push(back); }
+    save(); undoSnap = null; $('trip-undo').hidden = true;
+    showToast('Undone.'); render();
+  }
+  function commit(trip, label, change) {
+    remember(trip, label); change(); save(trip); offerUndo(label); render();
+  }
+
+  /* ---------- maps ---------- */
+  const maps = {};
+  function dropMap(key) { if (maps[key]) { try { maps[key].remove(); } catch (e) { /* gone */ } delete maps[key]; } }
+  async function drawDayMap(box, stops, key, onPin) {
+    dropMap(key);
+    const pts = stops.filter(hasLoc);
+    if (!pts.length) { box.hidden = true; return; }
+    box.hidden = false;
+    try {
+      const L = await T.loadLeaflet();
+      if (!box.isConnected) return;
+      box.textContent = '';
+      const m = L.map(box, { zoomControl: false, attributionControl: true, zoomSnap: 0.25 });
+      maps[key] = m;
+      L.tileLayer(T.OSM_TILES, { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(m);
+      L.polyline(pts.map((s) => [s.lat, s.lon]), { color: '#f0b93b', weight: 4, opacity: 0.9, dashArray: '2 9', lineCap: 'round' }).addTo(m);
+      stops.forEach((s, k) => {
+        if (!hasLoc(s)) return;
+        const cls = 'walk-pin' + (s.status === 'done' ? ' done' : s.status === 'skipped' ? ' skipped' : '');
+        const pin = L.marker([s.lat, s.lon], { icon: L.divIcon({ className: cls, html: '<span>' + (k + 1) + '</span>', iconSize: [34, 34], iconAnchor: [17, 17] }), title: (k + 1) + ': ' + s.name, keyboard: true }).addTo(m);
+        if (onPin) pin.on('click', () => onPin(s));
+      });
+      const fit = () => { m.invalidateSize(); m.fitBounds(L.latLngBounds(pts.map((s) => [s.lat, s.lon])), { padding: [36, 36], maxZoom: 16 }); };
+      fit(); setTimeout(fit, 200);
+      if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) m.dragging.disable();
+    } catch (err) {
+      box.classList.add('offline');
+      box.textContent = 'The map needs a connection the first time. Everything else here works offline.';
+    }
+  }
+  const dirUrl = (s) => 'https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=' + encodeURIComponent(hasLoc(s) ? s.lat + ',' + s.lon : s.where || s.name);
+
+  /* ---------- views ---------- */
+  let cur = { page: 'list', id: null, day: 0 };
+  const body = () => $('trips-body');
+  function setHead(title, sub) {
+    $('title').textContent = title;
+    document.title = title + ' · The P&P Travels';
+    T.setView(sub ? 'trip' : 'trips');
+    if (sub) $('title').textContent = title;
+  }
+
+  function route(h) {
+    let m = h.match(/^#\/trip\/([^/]+)\/day\/(\d+)$/);
+    if (m) { cur = { page: 'day', id: decodeURIComponent(m[1]), day: parseInt(m[2], 10) }; render(true); return true; }
+    m = h.match(/^#\/trip\/([^/]+)$/);
+    if (m) { cur = { page: 'trip', id: decodeURIComponent(m[1]), day: 0 }; render(true); return true; }
+    if (h === '#/trips') { cur = { page: 'list', id: null, day: 0 }; render(true); return true; }
+    return false;
+  }
+  function backHash() {
+    if (cur.page === 'day') return '#/trip/' + encodeURIComponent(cur.id);
+    return '#/trips';
+  }
+  function render(fresh) {
+    Object.keys(maps).forEach((k) => { if (k !== 'edit') dropMap(k); });
+    const y = fresh ? 0 : window.scrollY;
+    if (cur.page === 'list') renderList();
+    else {
+      const trip = tripById(cur.id);
+      if (!trip) { location.hash = '#/trips'; return; }
+      if (cur.page === 'trip') renderTrip(trip); else renderDay(trip, Math.min(Math.max(cur.day, 0), trip.days.length - 1));
+    }
+    if (!fresh) window.scrollTo({ top: y });
+  }
+
+  function btn(cls, text, fn, label) {
+    const b = mk('button', cls, text); b.type = 'button';
+    if (label) b.setAttribute('aria-label', label);
+    b.addEventListener('click', fn); return b;
+  }
+
+  function renderList() {
+    setHead('Trips', false);
+    const box = body(); box.textContent = '';
+    box.append(mk('h2', 'view-h', 'Your trips'));
+    box.append(mk('p', 'lede', 'Plan each day as a list of stops, then tick them off as you go. Trips are kept on this phone for now.'));
+    const sorted = trips.slice().sort((a, b) => b.start.localeCompare(a.start));
+    if (!sorted.length) {
+      const e = mk('div', 'empty'); e.append(mk('h2', '', 'No trips yet'), mk('p', '', 'Start one, or load the Chicago trip to try things out.'));
+      box.append(e);
+    }
+    const ul = mk('ul', 'cards');
+    sorted.forEach((t) => {
+      const li = mk('li', 'card trip-card');
+      const n = t.days.reduce((a, d) => a + d.stops.length, 0);
+      const done = t.days.reduce((a, d) => a + d.stops.filter((s) => s.status === 'done').length, 0);
+      const ti = todayIndex(t);
+      const main = mk('button', 'trip-open');
+      main.type = 'button';
+      main.append(mk('h2', '', t.name), mk('span', 'place', tripDates(t) + ' · ' + t.days.length + (t.days.length === 1 ? ' day' : ' days') + ' · ' + n + (n === 1 ? ' stop' : ' stops') + (done ? ', ' + done + ' done' : '')));
+      main.addEventListener('click', () => { location.hash = '#/trip/' + encodeURIComponent(t.id); });
+      li.append(main);
+      if (ti >= 0) {
+        const acts = mk('div', 'actions');
+        acts.append(btn('btn-sm', 'Today: day ' + (ti + 1), () => { location.hash = '#/trip/' + encodeURIComponent(t.id) + '/day/' + ti; }));
+        li.append(acts);
+      }
+      ul.append(li);
+    });
+    box.append(ul);
+    box.append(btn('primary wide', '＋ New trip', () => openTripForm(null)));
+    const imp = btn('ghost wide', 'Open a trip file', () => $('trip-file').click());
+    box.append(imp);
+    box.append(mk('p', 'fine', 'To move a trip to another phone for now, use Save a copy on the trip page, send the file, and open it here. Sharing trips between phones comes next.'));
+    if (!trips.some((t) => t.sample === 'chicago')) {
+      box.append(btn('linkish', 'Load the Chicago trip (for testing)', loadChicago));
+    }
+  }
+
+  function legLine(row, prev) {
+    if (!prev) return null;
+    const li = mk('li', 'leg');
+    if (row.late > 0) { li.classList.add('late'); li.textContent = 'About ' + row.late + ' min late for this'; return li; }
+    if (row.s.kind === 'travel' || prev.kind === 'travel') return null;
+    if (!hasLoc(row.s) || !hasLoc(prev)) { li.textContent = 'Walk time unknown: add a location'; li.classList.add('quiet'); return li; }
+    li.textContent = row.travel ? row.travel + ' min walk' : 'Right next door';
+    return li;
+  }
+  function stopMeta(s) {
+    const bits = [KINDS[s.kind].label, durText(durOf(s))];
+    if (s.fixed) bits.push('Fixed');
+    if (!hasLoc(s) && s.kind !== 'travel') bits.push('No location');
+    return bits.join(' · ');
+  }
+  function timeCell(row) {
+    const c = mk('div', 'st-time');
+    const s = row.s;
+    if (s.time) {
+      c.append(mk('strong', '', clock(hm(s.time))));
+      const behind = s.fixed ? row.late : row.start - hm(s.time);
+      if (behind > 0) c.append(mk('small', 'late', '~' + behind + ' min late'));
+    }
+    else c.append(mk('span', 'est', (s.part ? '' : '~') + clock(row.start)));
+    if (!s.time && s.part) c.append(mk('small', '', PARTS[s.part]));
+    return c;
+  }
+
+  function renderTrip(trip) {
+    setHead(trip.name, true);
+    const box = body(); box.textContent = '';
+    const head = mk('div', 'trip-head');
+    head.append(mk('h2', 'view-h', trip.name), mk('p', 'lede', tripDates(trip)));
+    const acts = mk('div', 'trip-acts');
+    const ti = todayIndex(trip);
+    acts.append(btn('btn-sm', ti >= 0 ? 'Today' : 'Day by day', () => { location.hash = '#/trip/' + encodeURIComponent(trip.id) + '/day/' + Math.max(ti, 0); }));
+    acts.append(btn('btn-sm ghost', 'Edit trip', () => openTripForm(trip)));
+    acts.append(btn('btn-sm ghost', 'More', () => openTripMore(trip), 'More options for this trip'));
+    head.append(acts);
+    box.append(head);
+
+    trip.days.forEach((day, di) => {
+      const sec = mk('section', 'day');
+      const dh = mk('div', 'day-h');
+      const sch = schedule(day.stops, null);
+      const t = mk('div', 'day-t');
+      t.append(mk('h3', '', dayLabel(dayDate(trip, di), { weekday: 'long', day: 'numeric', month: 'long' })));
+      t.append(mk('span', 'fine', 'Day ' + (di + 1) + (sch.length ? ' · ' + clock(sch[0].start) + ' to about ' + clock(sch[sch.length - 1].end) : '')));
+      dh.append(t, btn('btn-sm ghost', 'Day view', () => { location.hash = '#/trip/' + encodeURIComponent(trip.id) + '/day/' + di; }));
+      sec.append(dh);
+      const ol = mk('ol', 'stop-list');
+      sch.forEach((row, k) => {
+        const leg = legLine(row, day.stops[k - 1]); if (leg) ol.append(leg);
+        const s = row.s;
+        const li = mk('li', 'stop-row' + (s.status !== 'todo' ? ' ' + s.status : '') + (s.fixed ? ' fixed' : ''));
+        const main = mk('button', 'st-main'); main.type = 'button';
+        main.append(mk('span', 'st-name', s.name), mk('small', '', (s.status === 'done' ? 'Done · ' : s.status === 'skipped' ? 'Skipped · ' : '') + stopMeta(s)));
+        main.addEventListener('click', () => openStopForm(trip, di, s));
+        const mv = mk('div', 'st-move');
+        const up = btn('icon-btn', '', () => moveStop(trip, di, k, -1), 'Move ' + s.name + ' earlier');
+        up.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
+        const dn = btn('icon-btn', '', () => moveStop(trip, di, k, 1), 'Move ' + s.name + ' later');
+        dn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+        up.disabled = k === 0 && di === 0; dn.disabled = k === day.stops.length - 1 && di === trip.days.length - 1;
+        mv.append(up, dn);
+        li.append(timeCell(row), main, mv);
+        ol.append(li);
+      });
+      if (!day.stops.length) ol.append(mk('li', 'fine day-empty', 'Nothing planned yet.'));
+      sec.append(ol);
+      sec.append(btn('ghost small', '＋ Add a stop', () => openStopForm(trip, di, null)));
+      box.append(sec);
+    });
+  }
+  // Moving past the first or last stop of a day carries the stop to the day before or after.
+  function moveStop(trip, di, k, dir) {
+    commit(trip, 'Stop moved.', () => {
+      const list = trip.days[di].stops, s = list[k];
+      if (k + dir >= 0 && k + dir < list.length) { list.splice(k, 1); list.splice(k + dir, 0, s); return; }
+      const nd = di + dir; if (nd < 0 || nd >= trip.days.length) return;
+      list.splice(k, 1);
+      if (dir < 0) trip.days[nd].stops.push(s); else trip.days[nd].stops.unshift(s);
+    });
+  }
+
+  function renderDay(trip, di) {
+    cur.day = di;
+    const day = trip.days[di];
+    const date = dayDate(trip, di);
+    const isToday = date === todayISO();
+    setHead(isToday ? 'Today' : dayLabel(date), true);
+    const box = body(); box.textContent = '';
+    const chips = mk('div', 'chips day-chips');
+    trip.days.forEach((d, i) => {
+      const c = btn('chip-btn', (dayDate(trip, i) === todayISO() ? 'Today' : dayLabel(dayDate(trip, i))), () => { location.hash = '#/trip/' + encodeURIComponent(trip.id) + '/day/' + i; });
+      c.setAttribute('aria-pressed', String(i === di));
+      chips.append(c);
+    });
+    box.append(chips);
+    const left = todo(day), done = day.stops.filter((s) => s.status === 'done').length;
+    box.append(mk('h2', 'view-h', dayLabel(date, { weekday: 'long', day: 'numeric', month: 'long' })));
+    box.append(mk('p', 'fine', trip.name + ' · day ' + (di + 1) + ' · ' + (day.stops.length ? done + ' of ' + day.stops.length + ' done' : 'nothing planned')));
+    const mapBox = mk('div', 'day-map'); mapBox.setAttribute('role', 'application'); mapBox.setAttribute('aria-label', 'Map of the day');
+    box.append(mapBox);
+    if (left.length) box.append(btn('ghost wide', 'Running behind? Rework the rest of the day', () => openRework(trip, di)));
+
+    // Times for what is still to do: from now when it is today, otherwise as planned.
+    const plan = new Map(schedule(left, restFrom(trip, di), lastDone(day)).map((r) => [r.s.id, r]));
+    const ol = mk('ol', 'today-list');
+    day.stops.forEach((s, k) => {
+      const li = mk('li', 'today-row ' + s.status + (s.fixed ? ' fixed' : ''));
+      li.id = 'stop-' + s.id;
+      const tick = btn('tick', '', () => setStatus(trip, s, s.status === 'done' ? 'todo' : 'done'), s.status === 'done' ? 'Mark ' + s.name + ' as not done' : 'Mark ' + s.name + ' as done');
+      tick.setAttribute('aria-pressed', String(s.status === 'done'));
+      tick.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+      const mid = mk('div', 'tr-main');
+      const name = mk('span', 'st-name', (k + 1) + '. ' + s.name);
+      const r = plan.get(s.id);
+      let when = '';
+      if (s.status === 'done') when = 'Done' + (s.at ? ' at ' + clock(new Date(s.at).getHours() * 60 + new Date(s.at).getMinutes()) : '');
+      else if (s.status === 'skipped') when = 'Skipped';
+      else if (r) when = (s.time || s.part ? '' : 'About ') + clock(r.start) + (r.late ? ', about ' + r.late + ' min late' : '');
+      mid.append(name, mk('small', r && r.late ? 'late' : '', when + ' · ' + stopMeta(s)));
+      if (s.notes) mid.append(mk('small', 'tr-notes', s.notes));
+      if (s.status === 'skipped' && !s.fixed) {
+        const row = mk('div', 'tr-acts');
+        row.append(btn('btn-sm', 'Fit it back in', () => openFit(trip, di, s)));
+        mid.append(row);
+      }
+      const more = btn('icon-btn tr-more', '', () => openStopActs(trip, di, s), 'Options for ' + s.name);
+      more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>';
+      li.append(tick, mid, more);
+      ol.append(li);
+    });
+    if (!day.stops.length) ol.append(mk('li', 'fine day-empty', 'Nothing planned for this day.'));
+    box.append(ol);
+    box.append(btn('ghost small', '＋ Add a stop', () => openStopForm(trip, di, null)));
+    drawDayMap(mapBox, day.stops, 'day', (s) => { const el = $('stop-' + s.id); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); } });
+  }
+
+  function setStatus(trip, s, status) {
+    const label = status === 'done' ? s.name + ' done.' : status === 'skipped' ? s.name + ' skipped.' : s.name + ' back on the list.';
+    commit(trip, label, () => { s.status = status; s.at = status === 'todo' ? null : Date.now(); });
+  }
+
+  /* ---------- the suggestion card (the same shape Claude's suggestions will use) ---------- */
+  let sg = null; // { trip, ops, rerun }
+  function showSuggestions(trip, title, intro, result, rerun) {
+    sg = { trip, ops: result ? result.ops : [], rerun };
+    $('sg-title').textContent = title;
+    $('sg-intro').textContent = intro;
+    $('sg-from-wrap').hidden = !rerun;
+    drawSuggestions(result);
+    if (!$('dlg-suggest').open) $('dlg-suggest').showModal();
+  }
+  function drawSuggestions(result) {
+    const ul = $('sg-list'); ul.textContent = '';
+    const ops = result ? result.ops : [];
+    sg.ops = ops;
+    ops.forEach((op, i) => {
+      const li = mk('li', 'sg-item');
+      const lab = mk('label', '');
+      const cb = mk('input'); cb.type = 'checkbox'; cb.checked = true; cb.dataset.i = String(i);
+      const t = mk('span', ''); t.append(mk('strong', '', op.text), mk('small', '', op.why));
+      lab.append(cb, t); li.append(lab); ul.append(li);
+    });
+    const warn = (result && result.warnings) || [];
+    $('sg-warn').textContent = warn.join(' ');
+    $('sg-warn').hidden = !warn.length;
+    $('sg-none').hidden = !!ops.length;
+    $('sg-apply').hidden = !ops.length;
+    $('sg-apply').textContent = ops.length > 1 ? 'Apply the ticked changes' : 'Apply';
+  }
+  function applySuggestions() {
+    if (!sg) return;
+    const keep = [...$('sg-list').querySelectorAll('input[type=checkbox]')].filter((c) => c.checked).map((c) => sg.ops[+c.dataset.i]);
+    $('dlg-suggest').close();
+    if (!keep.length) return;
+    const trip = sg.trip;
+    commit(trip, keep.length === 1 ? 'Change applied.' : keep.length + ' changes applied.', () => applyOps(trip, keep));
+  }
+  function openRework(trip, di) {
+    const isToday = dayDate(trip, di) === todayISO();
+    const first = schedule(todo(trip.days[di]), null)[0], rest = restFrom(trip, di);
+    $('sg-from').value = hhmm(isToday ? nowMin() : rest != null ? rest : first ? first.start : DAY_START);
+    const run = () => reworkDay(trip, di, hm($('sg-from').value || hhmm(nowMin())));
+    showSuggestions(trip, 'Rework the rest of the day', 'Plans for the stops still to do, starting from the time below. Fixed bookings stay where they are. Untick anything you want to keep as it is.', run(), run);
+  }
+  function openFit(trip, di, s) {
+    const r = fitIn(trip, s, di, restFrom(trip, di));
+    showSuggestions(trip, 'Fit ' + s.name + ' back in', r ? 'The spot that adds the least walking and keeps every fixed booking.' : '', r || { ops: [], warnings: ['There is no room for it today' + (di + 1 < trip.days.length ? ' or later in the trip' : '') + ' without missing a fixed booking. You could shorten another stop, or move it by hand.'] }, null);
+  }
+
+  /* ---------- stop options on the day ---------- */
+  function openStopActs(trip, di, s) {
+    $('sact-title').textContent = s.name;
+    const box = $('sact-opts'); box.textContent = '';
+    const opt = (text, sub, fn) => { const b = mk('button', 'opt'); b.type = 'button'; b.append(mk('span', '', text)); if (sub) b.append(mk('small', '', sub)); b.addEventListener('click', () => { $('dlg-sact').close(); fn(); }); box.append(b); };
+    if (s.status !== 'done') opt('Mark as done', '', () => setStatus(trip, s, 'done'));
+    if (s.status !== 'todo') opt('Put back on the list', '', () => setStatus(trip, s, 'todo'));
+    if (s.status !== 'skipped') opt('Skip it', 'You can fit it back in later', () => setStatus(trip, s, 'skipped'));
+    if (s.status !== 'done' && !s.fixed) opt('Find a better time for it', 'Today or later in the trip', () => openFit(trip, di, s));
+    const a = mk('a', 'opt'); a.href = dirUrl(s); a.target = '_blank'; a.rel = 'noopener'; a.append(mk('span', '', 'Directions'), mk('small', '', 'Opens Google Maps, walking'));
+    box.append(a);
+    opt('Edit details', '', () => openStopForm(trip, di, s));
+    $('dlg-sact').showModal();
+  }
+
+  /* ---------- trip form ---------- */
+  let tfTrip = null;
+  function openTripForm(trip) {
+    tfTrip = trip;
+    $('trip-form-title').textContent = trip ? 'Edit trip' : 'New trip';
+    $('tf-name').value = trip ? trip.name : '';
+    $('tf-start').value = trip ? trip.start : todayISO();
+    $('tf-days').value = trip ? trip.days.length : 3;
+    $('tf-err').hidden = true;
+    $('dlg-trip').showModal();
+    if (!trip) setTimeout(() => $('tf-name').focus(), 50);
+  }
+  function saveTripForm() {
+    const name = $('tf-name').value.trim(), start = $('tf-start').value, n = parseInt($('tf-days').value, 10);
+    const err = (m) => { $('tf-err').textContent = m; $('tf-err').hidden = false; };
+    if (!name) return err('Give the trip a name.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return err('Choose the first day.');
+    if (!(n >= 1 && n <= 60)) return err('A trip has 1 to 60 days.');
+    if (!tfTrip) {
+      const t = normTrip({ name, start, days: Array.from({ length: n }, () => ({ stops: [] })) });
+      remember(null, 'Trip added.');
+      trips.push(t); save(t);
+      $('dlg-trip').close();
+      location.hash = '#/trip/' + encodeURIComponent(t.id);
+      return;
+    }
+    const t = tfTrip;
+    const lost = t.days.slice(n).reduce((a, d) => a + d.stops.length, 0);
+    if (lost && !$('tf-err').dataset.ok) {
+      $('tf-err').dataset.ok = '1';
+      return err('The last ' + (t.days.length - n) + ' day(s) have ' + lost + ' stop(s), which will be removed. Tap Save again to go ahead (you can undo it).');
+    }
+    delete $('tf-err').dataset.ok;
+    $('dlg-trip').close();
+    commit(t, 'Trip updated.', () => {
+      t.name = name; t.start = start;
+      if (n > t.days.length) for (let i = t.days.length; i < n; i++) t.days.push({ id: uid('d'), stops: [] });
+      else t.days.length = n;
+    });
+  }
+  function openTripMore(trip) {
+    $('sact-title').textContent = trip.name;
+    const box = $('sact-opts'); box.textContent = '';
+    const opt = (text, sub, fn, cls) => { const b = mk('button', 'opt' + (cls ? ' ' + cls : '')); b.type = 'button'; b.append(mk('span', '', text)); if (sub) b.append(mk('small', '', sub)); b.addEventListener('click', () => { $('dlg-sact').close(); fn(); }); box.append(b); };
+    opt('Save a copy', 'A file you can keep or open on another phone', () => exportTrip(trip));
+    opt('Clear all check-offs', 'Puts every stop back to still to do', () => commit(trip, 'Check-offs cleared.', () => trip.days.forEach((d) => d.stops.forEach((s) => { s.status = 'todo'; s.at = null; }))));
+    opt('Delete this trip', 'You can undo it straight after', () => {
+      remember(null, 'Trip deleted.');
+      trips = trips.filter((t) => t.id !== trip.id); save();
+      offerUndo('Trip deleted.');
+      location.hash = '#/trips';
+    }, 'danger');
+    $('dlg-sact').showModal();
+  }
+  function exportTrip(trip) {
+    const blob = new Blob([JSON.stringify({ kind: 'pp-travels-trip', version: 1, trip }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = trip.name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '-trip.json';
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  async function importTrip(file) {
+    try {
+      const data = JSON.parse(await file.text());
+      const raw = data && data.trip ? data.trip : data;
+      if (!raw || !Array.isArray(raw.days)) throw new Error('shape');
+      const t = normTrip(raw);
+      const old = trips.findIndex((x) => x.id === t.id);
+      remember(null, 'Trip opened.');
+      if (old >= 0) trips[old] = t; else trips.push(t);
+      save(t);
+      showToast((old >= 0 ? 'Replaced "' : 'Added "') + t.name + '".');
+      location.hash = '#/trip/' + encodeURIComponent(t.id);
+    } catch (e) { showToast('That file is not a trip from this app.'); }
+  }
+
+  /* ---------- stop form ---------- */
+  let sf = null; // { trip, di, stop|null, lat, lon }
+  function openStopForm(trip, di, s) {
+    sf = { trip, di, stop: s, lat: s ? s.lat : null, lon: s ? s.lon : null };
+    $('sf-title').textContent = s ? 'Edit stop' : 'Add a stop';
+    $('sf-name').value = s ? s.name : '';
+    const daySel = $('sf-day'); daySel.textContent = '';
+    trip.days.forEach((d, i) => { const o = mk('option', '', dayLabel(dayDate(trip, i))); o.value = String(i); daySel.append(o); });
+    daySel.value = String(di);
+    $('sf-kind').value = s ? s.kind : 'sight';
+    $('sf-time').value = s ? s.time : '';
+    $('sf-part').value = s ? s.part : '';
+    fillDurs(s ? durOf(s) : KINDS.sight.dur);
+    $('sf-fixed').checked = !!(s && s.fixed);
+    $('sf-q').value = s ? s.where : '';
+    $('sf-results').textContent = '';
+    $('sf-notes').value = s ? s.notes : '';
+    $('sf-err').hidden = true;
+    $('sf-del').hidden = !s;
+    syncWhere();
+    $('dlg-stop').showModal();
+    drawEditMap();
+    if (!s) setTimeout(() => $('sf-name').focus(), 50);
+  }
+  function fillDurs(v) {
+    const sel = $('sf-dur'); sel.textContent = '';
+    const list = DURS.includes(v) ? DURS : DURS.concat([v]).sort((a, b) => a - b);
+    list.forEach((m) => { const o = mk('option', '', durText(m)); o.value = String(m); sel.append(o); });
+    sel.value = String(v);
+  }
+  function syncWhere() {
+    $('sf-where').textContent = sf.lat != null ? 'Pinned at ' + sf.lat.toFixed(5) + ', ' + sf.lon.toFixed(5) + '.' : 'No location yet. Search above, paste a Google Maps link, or tap the map.';
+    $('sf-clear-loc').hidden = sf.lat == null;
+  }
+  let editPin = null;
+  async function drawEditMap() {
+    const box = $('sf-map');
+    dropMap('edit'); editPin = null;
+    try {
+      const L = await T.loadLeaflet();
+      if (!$('dlg-stop').open) return;
+      box.classList.remove('offline'); box.textContent = '';
+      const m = L.map(box, { zoomControl: true, attributionControl: true, zoomSnap: 0.25 });
+      maps.edit = m;
+      L.tileLayer(T.OSM_TILES, { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(m);
+      const others = sf.trip.days[sf.di].stops.filter((x) => hasLoc(x) && (!sf.stop || x.id !== sf.stop.id));
+      others.forEach((x) => L.circleMarker([x.lat, x.lon], { radius: 6, color: '#51646e', weight: 2, fillOpacity: 0.4 }).addTo(m).bindTooltip(x.name));
+      m.on('click', (ev) => { setLoc(ev.latlng.lat, ev.latlng.lng); });
+      const centre = sf.lat != null ? [sf.lat, sf.lon] : others.length ? [others[0].lat, others[0].lon] : allLocs()[0] || null;
+      setTimeout(() => {
+        m.invalidateSize();
+        if (centre) m.setView(centre, sf.lat != null ? 16 : 14); else m.setView([30, 0], 2);
+        placePin();
+      }, 120);
+    } catch (e) {
+      box.classList.add('offline'); box.textContent = 'The map needs a connection. You can still paste coordinates or a Google Maps link above.';
+    }
+  }
+  const allLocs = () => trips.flatMap((t) => t.days.flatMap((d) => d.stops.filter(hasLoc).map((s) => [s.lat, s.lon])));
+  function placePin() {
+    const m = maps.edit; if (!m || !window.L) return;
+    if (editPin) { m.removeLayer(editPin); editPin = null; }
+    if (sf.lat == null) return;
+    editPin = window.L.marker([sf.lat, sf.lon], { icon: window.L.divIcon({ className: 'walk-pin next', html: '<span>•</span>', iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(m);
+  }
+  function setLoc(lat, lon, pan) {
+    sf.lat = Math.round(lat * 1e5) / 1e5; sf.lon = Math.round(lon * 1e5) / 1e5;
+    syncWhere(); placePin();
+    if (pan && maps.edit) maps.edit.setView([sf.lat, sf.lon], 16);
+  }
+  // Coordinates or a Google Maps link are read straight away; anything else is a place search (OpenStreetMap's Nominatim).
+  function parseCoords(q) {
+    const m = q.match(/@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) || q.match(/[?&](?:q|query|destination|ll)=(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) || q.match(/^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/);
+    if (!m) return null;
+    const lat = parseFloat(m[1]), lon = parseFloat(m[2]);
+    return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+  }
+  async function findPlace() {
+    const q = $('sf-q').value.trim(), out = $('sf-results');
+    out.textContent = '';
+    if (!q) return;
+    const c = parseCoords(q);
+    if (c) { setLoc(c.lat, c.lon, true); out.append(mk('li', 'fine', 'Location set from what you pasted.')); return; }
+    if (!T.online()) { out.append(mk('li', 'fine', 'Searching needs a connection. You can tap the map or paste coordinates instead.')); return; }
+    out.append(mk('li', 'fine', 'Searching…'));
+    const near = sf.trip.days.flatMap((d) => d.stops.filter(hasLoc));
+    let url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=' + encodeURIComponent(q);
+    if (near.length) {
+      const la = near.reduce((a, s) => a + s.lat, 0) / near.length, lo = near.reduce((a, s) => a + s.lon, 0) / near.length;
+      url += '&viewbox=' + [lo - 0.4, la + 0.3, lo + 0.4, la - 0.3].map((v) => v.toFixed(4)).join(',');
+    }
+    try {
+      const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
+      const list = r.ok ? await r.json() : [];
+      out.textContent = '';
+      if (!list.length) { out.append(mk('li', 'fine', 'Nothing found. Try adding the city, or tap the map.')); return; }
+      list.forEach((p) => {
+        const li = mk('li', '');
+        const b = btn('opt', '', () => {
+          setLoc(parseFloat(p.lat), parseFloat(p.lon), true);
+          const short = String(p.name || p.display_name.split(',')[0]);
+          if (!$('sf-name').value.trim()) $('sf-name').value = short;
+          $('sf-q').value = p.display_name;
+          out.textContent = '';
+        });
+        b.append(mk('span', '', p.name || p.display_name.split(',')[0]), mk('small', '', p.display_name));
+        li.append(b); out.append(li);
+      });
+    } catch (e) { out.textContent = ''; out.append(mk('li', 'fine', 'The search did not answer. Try again, or tap the map.')); }
+  }
+  function saveStopForm() {
+    const name = $('sf-name').value.trim();
+    if (!name) { $('sf-err').textContent = 'Give the stop a name.'; $('sf-err').hidden = false; $('sf-name').focus(); return; }
+    const { trip, stop } = sf;
+    const di = parseInt($('sf-day').value, 10);
+    const fields = {
+      name, kind: $('sf-kind').value, time: $('sf-time').value || '', part: $('sf-time').value ? '' : $('sf-part').value,
+      dur: parseInt($('sf-dur').value, 10), fixed: $('sf-fixed').checked, lat: sf.lat, lon: sf.lon,
+      where: $('sf-q').value.trim(), notes: $('sf-notes').value.trim(),
+    };
+    $('dlg-stop').close();
+    commit(trip, stop ? 'Stop saved.' : 'Stop added.', () => {
+      if (!stop) { trip.days[di].stops.push(normStop(fields)); return; }
+      Object.assign(stop, normStop(Object.assign({}, stop, fields)));
+      const f = findStop(trip, stop.id);
+      if (f && f.d !== di) { trip.days[f.d].stops.splice(f.i, 1); trip.days[di].stops.push(stop); }
+    });
+  }
+  function deleteStop() {
+    const { trip, stop } = sf; if (!stop) return;
+    $('dlg-stop').close();
+    commit(trip, stop.name + ' deleted.', () => { const f = findStop(trip, stop.id); if (f) trip.days[f.d].stops.splice(f.i, 1); });
+  }
+
+  /* ---------- the Chicago trip, as test data (3 to 5 December 2026) ---------- */
+  function loadChicago() {
+    const S = (name, kind, time, dur, lat, lon, extra) => Object.assign({ name, kind, time, dur, lat, lon }, extra || {});
+    const t = normTrip({
+      name: 'Chicago (test)', start: '2026-12-03',
+      days: [
+        { stops: [
+          S('Pendry Chicago (the gold tower)', 'sight', '12:00', 15, 41.8858, -87.6242),
+          S('DuSable Bridge', 'sight', '', 15, 41.8886, -87.6243),
+          S("Lunch at Bongiorno's", 'meal', '12:45', 60, null, null, { where: "Bongiorno's, Wabash Avenue, Chicago" }),
+          S('Dinner at Steak 48', 'booking', '19:00', 120, null, null, { fixed: true, where: 'Steak 48, Wabash Avenue, Chicago' }),
+          S('Nightcap at The Kerryman', 'meal', '', 60, 41.8928, -87.6314, { part: 'evening' }),
+        ] },
+        { stops: [
+          S('Wabash Avenue elevated tracks', 'sight', '12:00', 15, 41.8826, -87.6260),
+          S("Lunch at Miller's Pub", 'meal', '12:20', 60, 41.8796, -87.6259),
+          S('Wacker Drive at State Street', 'sight', '', 15, 41.8870, -87.6282, { part: 'evening' }),
+          S('LaSalle Street Bridge', 'sight', '', 15, 41.8886, -87.6320),
+        ] },
+        { stops: [
+          S('Tribune Tower', 'sight', '10:30', 30, 41.8904, -87.6240),
+          S('Lunch at Mr. Beef', 'meal', '', 60, 41.8937, -87.6374),
+          S('Cab to Old Town', 'travel', '', 10, null, null),
+          S('Menomonee Street, Old Town', 'sight', '', 30, 41.9115, -87.6349),
+          S("Twin Anchors (Sinatra's booth)", 'meal', '', 60, 41.9110, -87.6386),
+        ] },
+      ],
+    });
+    t.sample = 'chicago';
+    remember(null, 'Chicago trip added.');
+    trips.push(t); save(t);
+    location.hash = '#/trip/' + encodeURIComponent(t.id);
+  }
+
+  /* ---------- wiring ---------- */
+  function wire() {
+    $('trip-undo-btn').addEventListener('click', undo);
+    $('tf-save').addEventListener('click', saveTripForm);
+    $('tf-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveTripForm(); } });
+    $('dlg-trip').addEventListener('close', () => { delete $('tf-err').dataset.ok; });
+    $('sf-save').addEventListener('click', saveStopForm);
+    $('sf-del').addEventListener('click', deleteStop);
+    $('sf-find').addEventListener('click', findPlace);
+    $('sf-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); findPlace(); } });
+    $('sf-clear-loc').addEventListener('click', () => { sf.lat = null; sf.lon = null; syncWhere(); placePin(); });
+    $('sf-time').addEventListener('input', () => { if ($('sf-time').value) $('sf-part').value = ''; });
+    $('sf-part').addEventListener('change', () => { if ($('sf-part').value) $('sf-time').value = ''; });
+    $('sf-kind').addEventListener('change', () => { if (!sf.stop) fillDurs(KINDS[$('sf-kind').value].dur); if ($('sf-kind').value === 'booking') $('sf-fixed').checked = true; });
+    $('dlg-stop').addEventListener('close', () => dropMap('edit'));
+    $('sg-apply').addEventListener('click', applySuggestions);
+    $('sg-from').addEventListener('change', () => { if (sg && sg.rerun && $('sg-from').value) drawSuggestions(sg.rerun()); });
+    $('trip-file').addEventListener('change', () => { const f = $('trip-file').files[0]; $('trip-file').value = ''; if (f) importTrip(f); });
+    // A day view left open re-times itself as the clock moves on.
+    setInterval(() => { if (cur.page === 'day' && !document.hidden && !$('main').querySelector(':focus') && !document.querySelector('dialog[open]')) { const t = tripById(cur.id); if (t && dayDate(t, cur.day) === todayISO()) render(); } }, 60000);
+  }
+  wire();
+
+  window.TPTrips = { route, backHash, _test: { schedule, reworkDay, fitIn, travelMin, normTrip } };
+})();

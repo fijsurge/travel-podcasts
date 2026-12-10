@@ -2596,10 +2596,10 @@
   }
 
   /* ---------- views and the mini player (playback carries on while you browse) ---------- */
-  let view = 'home'; // 'home' | 'search' | 'library' | 'create' | 'playlist' | 'player'
+  let view = 'home'; // 'home' | 'trips' | 'trip' | 'search' | 'library' | 'create' | 'playlist' | 'player'
   let lastTab = '#/';
-  const TAB_HASH = { home: '#/', search: '#/search', library: '#/library', create: '#/create' };
-  const TITLES = { home: 'The P&P Travels', search: 'Search', library: 'Library', create: 'Create' };
+  const TAB_HASH = { home: '#/', trips: '#/trips', search: '#/search', library: '#/library', create: '#/create' };
+  const TITLES = { home: 'The P&P Travels', trips: 'Trips', search: 'Search', library: 'Library', create: 'Create' };
   function setBar(pct) { $('bar-fill').style.width = pct + '%'; $('mini-fill').style.width = pct + '%'; }
   function updateMini() {
     const show = !!ep && view !== 'player';
@@ -2613,14 +2613,15 @@
   }
   function setView(v) {
     view = v;
-    ['home', 'search', 'create', 'library', 'playlist', 'player'].forEach((n) => { $('view-' + n).hidden = n !== v; });
+    const section = v === 'trip' ? 'trips' : v; // a trip and its days share the Trips page
+    ['home', 'trips', 'search', 'create', 'library', 'playlist', 'player'].forEach((n) => { $('view-' + n).hidden = n !== section; });
     $('transport').hidden = v !== 'player';
     if (v !== 'player' && walkWatch != null) stopWalkGps(); // no location tracking while you are elsewhere in the app (your choice is remembered)
     document.body.classList.toggle('v-player', v === 'player');
     const isTab = !!TAB_HASH[v];
     $('back').hidden = isTab;
     $('as-wrap').hidden = !(v === 'home' || v === 'library');
-    const active = isTab ? v : v === 'playlist' ? 'library' : null;
+    const active = isTab ? v : v === 'playlist' ? 'library' : v === 'trip' ? 'trips' : null;
     document.querySelectorAll('#tabbar a').forEach((a) => { if (a.dataset.tab === active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
     if (isTab) { lastTab = TAB_HASH[v]; $('title').textContent = TITLES[v]; document.title = v === 'home' ? 'The P&P Travels' : TITLES[v] + ' \u00b7 Travel Podcasts'; }
     window.scrollTo({ top: 0 });
@@ -2858,6 +2859,7 @@
     }
     m = h.match(/^#\/p\/(.+)$/);
     if (m) { showPlaylist(decodeURIComponent(m[1])); return; }
+    if (/^#\/trips?(\/|$)/.test(h) && window.TPTrips && window.TPTrips.route(h)) return;
     if (h === '#/library') showLibrary();
     else if (h === '#/search') showSearch();
     else if (h === '#/create') showCreate();
@@ -2959,7 +2961,7 @@
   }
 
   function wire() {
-    $('back').addEventListener('click', () => { location.hash = view === 'player' ? (ep && curPl ? '#/p/' + encodeURIComponent(curPl) : lastTab) : '#/library'; });
+    $('back').addEventListener('click', () => { location.hash = view === 'player' ? (ep && curPl ? '#/p/' + encodeURIComponent(curPl) : lastTab) : view === 'trip' && window.TPTrips ? window.TPTrips.backHash() : '#/library'; });
     $('as-details').addEventListener('click', openAudioDetails);
     $('mini-open').addEventListener('click', () => { if (ep) location.hash = '#/e/' + encodeURIComponent(ep.id) + (curPl ? '?pl=' + encodeURIComponent(curPl) : ''); });
     $('mini-play').addEventListener('click', () => toggle());
@@ -3137,6 +3139,8 @@
 
   /* ---------- start up ---------- */
   async function init() {
+    // The trip planner (trips.js) uses these; it loads after this file.
+    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online };
     wire(); buildSpeedButtons(); bindMediaKeys();
     if (synth) {
       loadVoices();

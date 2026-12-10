@@ -49,6 +49,12 @@
     <div id="home-shelves"></div>
   </section>
 
+  <!-- Trips (trips.js draws the list, a trip, and a day) -->
+  <section id="view-trips" class="view" hidden>
+    <div id="trips-body"></div>
+    <input id="trip-file" type="file" accept=".json,application/json" hidden>
+  </section>
+
   <!-- Search -->
   <section id="view-search" class="view" hidden>
     <label class="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
@@ -286,6 +292,7 @@
 <!-- Tab bar -->
 <nav class="tabbar" id="tabbar" aria-label="Main">
   <a href="#/" data-tab="home"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg></span><span>Home</span></a>
+  <a href="#/trips" data-tab="trips"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.3-6-10.5a6 6 0 0112 0C18 15.7 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.2"/></svg></span><span>Trips</span></a>
   <a href="#/search" data-tab="search"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></span><span>Search</span></a>
   <a href="#/library" data-tab="library"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M10 4v16M15 5l4 15"/></svg></span><span>Library</span></a>
   <a href="#/create" data-tab="create"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span>Create</span></a>
@@ -476,7 +483,112 @@
   </form>
 </dialog>
 
+<!-- New trip / edit trip -->
+<dialog id="dlg-trip">
+  <form method="dialog" class="sheet" id="trip-form">
+    <h2 id="trip-form-title">New trip</h2>
+    <label class="field">Trip name
+      <input id="tf-name" type="text" maxlength="60" placeholder="Lake Como" autocomplete="off">
+    </label>
+    <label class="field">First day
+      <input id="tf-start" type="date">
+    </label>
+    <label class="field">Number of days
+      <input id="tf-days" type="number" min="1" max="60" inputmode="numeric">
+    </label>
+    <p class="error" id="tf-err" role="alert" hidden></p>
+    <button class="primary wide" id="tf-save" type="button">Save</button>
+    <button class="ghost wide" value="close">Cancel</button>
+  </form>
+</dialog>
+
+<!-- Add or edit a stop -->
+<dialog id="dlg-stop">
+  <form method="dialog" class="sheet" id="stop-form" autocomplete="off">
+    <h2 id="sf-title">Add a stop</h2>
+    <label class="field">Name
+      <input id="sf-name" type="text" maxlength="80" placeholder="Art Institute">
+    </label>
+    <div class="sf-row">
+      <label class="field">Day
+        <select id="sf-day"></select>
+      </label>
+      <label class="field">Type
+        <select id="sf-kind">
+          <option value="sight">Sight</option>
+          <option value="meal">Meal</option>
+          <option value="booking">Booking</option>
+          <option value="travel">Travel (cab, ferry, train)</option>
+        </select>
+      </label>
+    </div>
+    <div class="sf-row">
+      <label class="field">Time
+        <input id="sf-time" type="time">
+      </label>
+      <label class="field">Or roughly
+        <select id="sf-part">
+          <option value="">Any time</option>
+          <option value="morning">Morning</option>
+          <option value="afternoon">Afternoon</option>
+          <option value="evening">Evening</option>
+        </select>
+      </label>
+    </div>
+    <label class="field">How long
+      <select id="sf-dur"></select>
+    </label>
+    <label class="field check"><input type="checkbox" id="sf-fixed"> Fixed: a booking or departure that can't move</label>
+    <h3 class="sec">Where</h3>
+    <div class="sf-search">
+      <input id="sf-q" type="text" placeholder="Search, or paste a Google Maps link" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <button class="btn-sm" id="sf-find" type="button">Find</button>
+    </div>
+    <ul class="sf-results" id="sf-results"></ul>
+    <div class="sf-map" id="sf-map" role="application" aria-label="Map: tap to place the stop"></div>
+    <p class="fine" id="sf-where"></p>
+    <button class="ghost small" id="sf-clear-loc" type="button" hidden>Remove the location</button>
+    <label class="field">Notes
+      <textarea id="sf-notes" rows="2" placeholder="Booking reference, what not to miss"></textarea>
+    </label>
+    <p class="error" id="sf-err" role="alert" hidden></p>
+    <button class="primary wide" id="sf-save" type="button">Save stop</button>
+    <button class="ghost wide danger" id="sf-del" type="button" hidden>Delete this stop</button>
+    <button class="ghost wide" value="close">Cancel</button>
+  </form>
+</dialog>
+
+<!-- Suggestions: nothing changes until Apply -->
+<dialog id="dlg-suggest">
+  <form method="dialog" class="sheet">
+    <h2 id="sg-title">Suggestions</h2>
+    <p class="fine" id="sg-intro"></p>
+    <label class="field" id="sg-from-wrap" hidden>Starting from
+      <input id="sg-from" type="time">
+    </label>
+    <ul class="sg-list" id="sg-list"></ul>
+    <p class="fine" id="sg-none" hidden>Nothing needs to change: everything still fits.</p>
+    <p class="sg-warn" id="sg-warn" role="alert" hidden></p>
+    <button class="primary wide" id="sg-apply" type="button">Apply</button>
+    <button class="ghost wide" value="close">No thanks</button>
+  </form>
+</dialog>
+
+<!-- Options for a stop or a trip -->
+<dialog id="dlg-sact">
+  <form method="dialog" class="sheet">
+    <h2 id="sact-title"></h2>
+    <div id="sact-opts"></div>
+    <button class="ghost wide" value="close">Close</button>
+  </form>
+</dialog>
+
+<div class="undo-bar" id="trip-undo" role="status" hidden>
+  <span id="trip-undo-text"></span>
+  <button class="btn-sm" id="trip-undo-btn" type="button">Undo</button>
+</div>
 <div class="toast" id="toast" role="status" hidden></div>
 <script src="app.js"></script>
+<script src="trips.js"></script>
 </body>
 </html>
