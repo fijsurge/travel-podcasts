@@ -525,7 +525,7 @@
       const title = kind === 'new' ? (name || firstLine || (askFile ? askFile.name : 'An itinerary')) : (trip ? trip.name + ': ' : '') + (firstLine || 'a change');
       const d = await call({ op: 'ask.send', kind, title, text, docUrl: doc || undefined, file, tripId: trip ? trip.id : undefined, tripName: kind === 'new' ? name || undefined : trip && trip.name, replyTo: replyTo || undefined });
       if (!d.ok) throw new Error(d.error || 'Could not send.');
-      asks.pending.push({ number: d.number, title, at: new Date().toISOString(), tripId: trip ? trip.id : null });
+      asks.pending.push({ number: d.number, title, at: new Date().toISOString(), tripId: trip ? trip.id : null, local: true });
       if (replyTo) answered(replyTo, 'Asked for something different instead (request #' + d.number + ').');
       saveAsks();
       $('dlg-ask').close();
@@ -545,8 +545,13 @@
       const d = await call({ op: 'ask.list' });
       const before = asText([asks.pending, Object.keys(asks.suggestions)]);
       let fresh = 0;
-      asks.pending = d.pending;
+      // GitHub's list of open requests can lag by a minute or so: a request just sent may be missing from it, and one
+      // Claude just answered may still be on it. So keep one sent from here for a few minutes even when it is missing,
+      // and never show one as waiting once its answer is here (an answer has the request's number).
       const live = new Set(d.suggestions.map((x) => x.id));
+      const listed = new Set(d.pending.map((p) => p.number));
+      const recent = asks.pending.filter((p) => p.local && !listed.has(p.number) && Date.now() - new Date(p.at).getTime() < 5 * 60000);
+      asks.pending = d.pending.concat(recent).filter((p) => !live.has(String(p.number)) && !asks.outbox.some((a) => a.id === String(p.number)));
       Object.keys(asks.suggestions).forEach((id) => { if (!live.has(id)) delete asks.suggestions[id]; });
       for (const x of d.suggestions) {
         if (asks.outbox.some((a) => a.id === x.id)) continue; // already answered here
@@ -582,6 +587,7 @@
     });
     asks.pending.forEach((p) => {
       if (trip ? p.tripId !== trip.id : false) return;
+      if (asks.suggestions[String(p.number)]) return; // answered: the card above says so
       const w = mk('p', 'cl-wait'); const t = mk('span', '');
       t.append(document.createTextNode('Waiting for Claude: ' + p.title + ' '), mk('small', '', '\u00b7 sent ' + ago(p.at)));
       w.append(t); box.append(w);
