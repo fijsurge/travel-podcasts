@@ -52,6 +52,34 @@ async function fetchDoc(link) {
   return { ok: true, text: text.slice(0, MAX_ITINERARY_TEXT) };
 }
 
+// A Google Maps share link (maps.app.goo.gl/...) only says where the place is after its redirect, which a web page
+// cannot follow. The Worker follows it -- fetching only Google's own short-link hosts -- and hands back the full
+// Maps link, which has the coordinates or the place's name and address in it.
+const SHORT_MAPS = /^(maps\.app\.goo\.gl|goo\.gl|g\.co)$/;
+const GOOGLE = /(^|\.)google\.[a-z.]+$/;
+async function resolveMaps(link) {
+  let u;
+  try { u = new URL(String(link || '').trim()); } catch (e) { return null; }
+  if (!SHORT_MAPS.test(u.hostname)) return null;
+  for (let hop = 0; hop < 5; hop++) {
+    let r;
+    try { r = await fetch(u.toString(), { redirect: 'manual', headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36' } }); } catch (e) { return null; }
+    const loc = r.headers.get('Location');
+    if (loc) {
+      let next = new URL(loc, u);
+      if (next.hostname === 'consent.google.com' && next.searchParams.get('continue')) next = new URL(next.searchParams.get('continue'));
+      if (GOOGLE.test(next.hostname)) return next.toString();
+      if (!SHORT_MAPS.test(next.hostname)) return null;
+      u = next; continue;
+    }
+    if (!r.ok) return null;
+    const t = (await r.text()).slice(0, 300000); // some short links answer with a page that names the full link
+    const m = t.match(/https:\/\/(?:www\.|maps\.)google\.[a-z.]+\/maps[^"'\s<>\\]*/);
+    return m ? m[0].replace(/&amp;/g, '&') : null;
+  }
+  return null;
+}
+
 function reply(body, status, extra) {
   return new Response(status === 204 ? null : JSON.stringify(body), {
     status,
@@ -214,7 +242,9 @@ async function asks(env, data) {
     return reply({ ok: true }, 200);
   }
   if (data.op === 'ask.send') {
-    const kind = ['new', 'change', 'reply'].includes(data.kind) ? data.kind : 'new';
+    const kind = ['new', 'change', 'reply', 'episodes'].includes(data.kind) ? data.kind : 'new';
+    const day = Number.isInteger(data.day) && data.day >= 0 && data.day < 60 ? data.day : -1;
+    if (kind === 'episodes' && (!data.tripId || day < 0)) return reply({ ok: false, error: 'Say which trip and day the episodes are for.' }, 400);
     let text = String(data.text || '').replace(/\r/g, '').trim();
     if (text.length > MAX_ITINERARY_TEXT) return reply({ ok: false, error: 'That is too long to send (about 20,000 characters at most).' }, 413);
     const tripId = data.tripId && TRIP_ID.test(String(data.tripId)) ? String(data.tripId) : '';
@@ -225,14 +255,15 @@ async function asks(env, data) {
       if (!doc.ok) return reply({ ok: false, error: doc.error }, 400);
       docText = doc.text;
     }
-    if (!text && !file && !docText) return reply({ ok: false, error: 'Paste some text, add a document, or give a Google Doc link.' }, 400);
+    if (!text && !file && !docText && kind !== 'episodes') return reply({ ok: false, error: 'Paste some text, add a document, or give a Google Doc link.' }, 400);
     const open = await gh(env, '/repos/' + TRIPS_REPO + '/issues?labels=' + ASK_LABEL + '&state=open&per_page=' + (MAX_ASKS_OPEN + 1), null, env.TRIPS_TOKEN);
     if (!open.ok) return reply({ ok: false, error: 'The trips key cannot reach the private repository (' + open.status + ').' }, 502);
     if ((await open.json()).length >= MAX_ASKS_OPEN) return reply({ ok: false, error: 'There are already ' + MAX_ASKS_OPEN + ' requests waiting for Claude. Try again once some are answered.' }, 429);
     const one = (v, n) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, n);
     const lines = [
-      'Kind: ' + (kind === 'new' ? 'new trip' : kind === 'change' ? 'change to a trip' : 'reply'),
+      'Kind: ' + (kind === 'new' ? 'new trip' : kind === 'change' ? 'change to a trip' : kind === 'episodes' ? 'episodes for a day' : 'reply'),
       tripId ? 'Trip id: ' + tripId : null,
+      kind === 'episodes' ? 'Day: ' + (day + 1) + ' (index ' + day + ' in the trip file)' : null,
       data.tripName ? 'Trip name: ' + one(data.tripName, 60) : null,
       data.replyTo && /^\d{1,9}$/.test(String(data.replyTo)) ? 'Reply to: #' + data.replyTo : null,
       data.from ? 'Sent from: ' + one(data.from, 30) : null,
@@ -265,7 +296,11 @@ export default {
     try { raw = await req.text(); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
     if (raw.startsWith('TPUPLOAD ')) return upload(env, raw);
     try { data = JSON.parse(raw); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
-    if (data && data.ping) return reply({ ok: true, message: 'Connected.', feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN }, 200);
+    if (data && data.ping) return reply({ ok: true, message: 'Connected.', feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, maps: true }, 200);
+    if (data && data.op === 'maps.resolve') {
+      const url = await resolveMaps(data.url);
+      return url ? reply({ ok: true, url }, 200) : reply({ ok: false, error: 'Could not open that Google Maps link.' }, 400);
+    }
     if (data && typeof data.op === 'string' && data.op.startsWith('trips.')) return trips(env, data);
     if (data && typeof data.op === 'string' && data.op.startsWith('ask.')) return asks(env, data);
 

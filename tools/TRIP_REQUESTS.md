@@ -3,7 +3,8 @@
 The Trips tab sends requests to Claude through the relay. Each request is an issue labelled `trip-request` in the
 **private** repository `fijsurge/travel-podcasts-trips`. Claude answers each request with one suggestion file. The
 family looks it over in the app and approves it, or not. **Claude never changes a trip itself**: never write to
-`trips/`, never edit an existing trip file.
+`trips/`, never edit an existing trip file. Requests for episodes are the one exception that writes elsewhere (see
+"Episodes for a day").
 
 ## Steps
 1. Attach `fijsurge/travel-podcasts-trips` with push access and clone it. List open issues:
@@ -29,6 +30,42 @@ family looks it over in the app and approves it, or not. **Claude never changes 
    If you cannot help (unreadable document, not a trip), write a suggestion with only `summary` and `questions`
    saying what you need, so the family sees it in the app. Then close the issue the same way.
 
+## Episodes for a day (`Kind: episodes for a day`)
+The request names `Trip id` and `Day` (an index into the trip file's `days`). Write walking-tour episodes for that
+day's stops. **This is the only kind of request that changes the public `fijsurge/travel-podcasts` repository**, and
+only by adding new `episodes/*.md` files and the rebuilt `library.json`.
+
+**Writing them:**
+- Follow `tools/STYLE.md`, and use an existing walking tour as the model (`episodes/brussels-walk-lower-town.md`,
+  `episodes/chicago-itinerary-walk-2-friday.md`).
+  - Anna and Ben, with `engine: chatterbox` and their usual voices.
+  - Research facts on the web, and list them under Sources.
+  - Years are numerals, except three-digit years, which are spelled out.
+  - Legends are clearly marked as legends.
+  - No jokes about tragedies.
+- Cover the day's stops in order, using their own coordinates for `stops:` so the app links each chapter to its stop.
+  - Leave out `travel` stops and anywhere people stay (hotels, rentals).
+  - Include a restaurant only if it is a real public place worth a word, and keep it short.
+  - Split the day into separate episodes wherever a stretch is not walkable: a cab, a train, a ferry, or a long gap.
+    One episode covers each walkable stretch, with 2 to 7 stops.
+- The `stops:`, `hints:` and `maps:` front matter lines follow the existing walks, with one entry per stop in order.
+  For `maps:`, use the place's real name, the city, and a street address for buildings.
+- Title and series follow the city, for example "Walking Lisbon: Belém and the Monastery", series "Lisbon".
+  Filenames are new and never overwrite an existing episode.
+- The member's focus, if given in `Message`, shapes the episode.
+
+**Privacy:** episodes are public. Never include the trip's dates or day names, the hotel, booking or ticket details,
+anyone's names, the trip's name, notes from the trip file, or anything from `profile.md`. Write it as a walk anyone
+could take. The Notes section says that positions are approximate and gives the walking time. It does not say whose
+plan it was.
+
+**Publishing:**
+1. Run `python3 tools/build.py` in the travel-podcasts checkout.
+2. Commit the new episode files and `library.json` ("Episodes: <city> walk"), and push to its `main`. The audio
+   workflow then builds the audio on its own.
+3. Write the suggestion file with `episodes` (below) in the private repo, then comment on the request and close it
+   as usual.
+
 ## The suggestion file
 ```json
 {
@@ -46,6 +83,8 @@ family looks it over in the app and approves it, or not. **Claude never changes 
 - **Change** (`Kind: change to a trip`, or a reply about one): give `tripId` and `ops`, and leave out `trip`.
   Base the ops on the current `trips/<id>.json`. Use its stop ids, and its day indexes, which start at 0.
 - **A reply to a new-trip suggestion:** send a whole new `trip` again.
+- **Episodes for a day:** give `tripId`, `day`, and
+  `"episodes": [{"id": "<episode id>", "title": "...", "minutes": 12}]`. Leave out `trip`, `ops` and `questions`.
 
 ### A trip
 ```json
@@ -59,8 +98,15 @@ family looks it over in the app and approves it, or not. **Claude never changes 
 - `time` "HH:MM" (24-hour clock) only where the itinerary gives a time or something is booked; otherwise `part`
   `morning`, `afternoon` or `evening`, or both empty.
 - `dur` in minutes is your best estimate. `fixed: true` is for bookings and travel with a set time.
-- `lat`/`lon` for every place you can pin, from Wikipedia, Wikidata or OpenStreetMap
-  (Nominatim: one request a second, with a User-Agent). Leave them out rather than guess.
+- `lat`/`lon` for every place you can pin. Work through these sources in order:
+  1. Photon: `https://photon.komoot.io/api/?q=<name, city>&lat=<lat>&lon=<lon>&limit=5`. It is good with restaurants
+     and shops, and it is free.
+  2. Nominatim, at one request a second, with a User-Agent.
+  3. Wikipedia or Wikidata.
+  4. For a restaurant or shop that none of these list, search the web for its street address, then look up that
+     address with Photon or Nominatim.
+
+  Leave `lat`/`lon` out rather than guess, because the app tries again on the phone.
 - `where`: a short address or area, the name Google Maps would find. `notes`: booking references, tips, the
   itinerary's own remarks, kept short.
 - Keep the itinerary's own order and choices. Where it offers "X or Y", make one stop "X or Y" and say so in its notes.

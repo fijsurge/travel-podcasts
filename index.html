@@ -588,10 +588,10 @@
     <button class="ghost wide" id="ask-file-btn" type="button">Add a document or photo</button>
     <p class="file-chip" id="ask-file-chip" hidden><span id="ask-file-name"></span><button type="button" class="linkish" id="ask-file-clear">Remove</button></p>
     <input id="ask-file" type="file" hidden accept=".pdf,.doc,.docx,.odt,.rtf,.txt,.md,.csv,.html,image/*,application/pdf">
-    <label class="field">Or a Google Doc link
+    <label class="field" id="ask-doc-wrap">Or a Google Doc link
       <input id="ask-doc" type="url" inputmode="url" placeholder="https://docs.google.com/document/d/...">
     </label>
-    <p class="fine">Share the doc as &ldquo;anyone with the link can view&rdquo; first, or add it above as a document instead.</p>
+    <p class="fine" id="ask-doc-hint">Share the doc as &ldquo;anyone with the link can view&rdquo; first, or add it above as a document instead.</p>
     <p class="error" id="ask-err" role="alert" hidden></p>
     <button class="primary wide" id="ask-send" type="button">Send to Claude</button>
     <button class="ghost wide" value="close">Cancel</button>

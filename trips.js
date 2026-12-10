@@ -352,6 +352,8 @@
         const r = await T.relayPost({ ping: true });
         sync.can = !!(r.ok && r.data && r.data.trips); sync.canAt = Date.now();
         // Only a relay that knows "ask." requests may get them: an older one would file the text as a public episode request.
+        store.set('tp.asks.ep', !!(r.ok && r.data && r.data.episodes));
+        store.set('tp.maps.ok', !!(r.ok && r.data && r.data.maps));
         const a = !!(r.ok && r.data && r.data.asks);
         if (a !== canAsk()) { store.set('tp.asks.ok', a); if (tripsVisible() && !dialogOpen()) setTimeout(render, 0); }
       }
@@ -455,21 +457,24 @@
   let asks = Object.assign({ pending: [], suggestions: {}, outbox: [] }, store.get('tp.asks', {}) || {});
   const saveAsks = () => store.set('tp.asks', asks);
   const canAsk = () => T.relayReady() && store.get('tp.asks.ok', false) === true;
+  const canEpisodes = () => canAsk() && store.get('tp.asks.ep', false) === true;
   let askCtx = null, askFile = null, cl = null;
   const MAX_FILE = 4.4 * 1024 * 1024;
   const ago = (at) => { const m = Math.round((Date.now() - new Date(at).getTime()) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short' }); };
 
-  function openAsk(kind, trip, replyTo) {
-    askCtx = { kind, trip, replyTo };
-    const isNew = kind === 'new';
-    $('ask-title').textContent = isNew ? 'Bring in an itinerary' : kind === 'reply' ? 'Reply to Claude' : 'Ask Claude about this trip';
+  function openAsk(kind, trip, replyTo, day) {
+    askCtx = { kind, trip, replyTo, day };
+    const isNew = kind === 'new', isEp = kind === 'episodes';
+    $('ask-title').textContent = isNew ? 'Bring in an itinerary' : kind === 'reply' ? 'Reply to Claude' : isEp ? 'Make episodes for ' + dayLabel(dayDate(trip, day), { weekday: 'long', day: 'numeric', month: 'long' }) : 'Ask Claude about this trip';
+    ['ask-file-btn', 'ask-doc-wrap', 'ask-doc-hint'].forEach((id) => { $(id).hidden = isEp; });
     $('ask-intro').textContent = isNew
       ? 'Paste an itinerary, add a document or photo (PDF, Word, a screenshot), or give a Google Doc link. Claude turns it into a trip for you to look over before it is added.'
       : kind === 'reply' ? 'Say what to change, or answer Claude\u2019s questions. Claude sends a new suggestion.'
+        : isEp ? 'Claude writes walking-tour episodes for this day\u2019s stops, in the usual Anna and Ben style, split wherever a stretch is not walkable. They link to the stops here. Episodes are public like all the others: they name the places and the route, never dates, your hotel, bookings or your notes.'
         : 'Ask for a change, or bring in new details (a booking, a list of restaurants, an updated plan). Claude sends back changes for you to approve.';
     $('ask-name-wrap').hidden = !isNew;
-    $('ask-text-label').textContent = isNew ? 'Paste the itinerary, or tell Claude about the trip' : 'Your message';
-    $('ask-text').placeholder = isNew ? 'Dec 28 to Jan 2, Lisbon. Day 1: arrive 11 am, hotel in Chiado, dinner booked 8 pm at...' : kind === 'reply' ? 'Make day 2 lighter, we land late.' : 'Add the restaurants from this list where they fit. / The hotel changed, here is the booking.';
+    $('ask-text-label').textContent = isNew ? 'Paste the itinerary, or tell Claude about the trip' : isEp ? 'Anything to focus on? (optional)' : 'Your message';
+    $('ask-text').placeholder = isEp ? 'More on the architecture; skip the restaurants; keep it short.' : isNew ? 'Dec 28 to Jan 2, Lisbon. Day 1: arrive 11 am, hotel in Chiado, dinner booked 8 pm at...' : kind === 'reply' ? 'Make day 2 lighter, we land late.' : 'Add the restaurants from this list where they fit. / The hotel changed, here is the booking.';
     ['ask-name', 'ask-text', 'ask-doc'].forEach((id) => { $(id).value = ''; });
     setAskFile(null);
     $('ask-err').hidden = true;
@@ -479,7 +484,7 @@
   function setAskFile(f) {
     askFile = f;
     $('ask-file-chip').hidden = !f;
-    $('ask-file-btn').hidden = !!f;
+    $('ask-file-btn').hidden = !!f || (askCtx && askCtx.kind === 'episodes');
     if (f) $('ask-file-name').textContent = f.name + ' (' + Math.max(1, Math.round(f.blob.size / 1024)) + ' KB)';
   }
   const askErr = (m) => { $('ask-err').textContent = m; $('ask-err').hidden = false; };
@@ -505,9 +510,10 @@
   }
   const toB64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).replace(/^[^,]*,/, '')); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
   async function sendAsk() {
-    const { kind, trip, replyTo } = askCtx;
-    const text = $('ask-text').value.trim(), doc = $('ask-doc').value.trim(), name = $('ask-name').value.trim();
-    if (!text && !doc && !askFile) return askErr(kind === 'new' ? 'Paste the itinerary, add a document, or give a Google Doc link.' : 'Write your message first.');
+    const { kind, trip, replyTo, day } = askCtx;
+    const isEp = kind === 'episodes';
+    const text = $('ask-text').value.trim(), doc = isEp ? '' : $('ask-doc').value.trim(), name = $('ask-name').value.trim();
+    if (!text && !doc && !askFile && !isEp) return askErr(kind === 'new' ? 'Paste the itinerary, add a document, or give a Google Doc link.' : 'Write your message first.');
     if (doc && !/^https:\/\/docs\.google\.com\/document\/d\//.test(doc)) return askErr('That does not look like a Google Doc link. It starts with https://docs.google.com/document/d/');
     if (!canAsk()) return askErr('The request relay needs its latest update before it can take this (see relay/README.md).');
     if (!T.online()) return askErr('You need a connection to send this. Your text stays here; try again when you are back online.');
@@ -522,14 +528,14 @@
       }
       b.textContent = 'Sending\u2026';
       const firstLine = (text.split('\n')[0] || '').slice(0, 60);
-      const title = kind === 'new' ? (name || firstLine || (askFile ? askFile.name : 'An itinerary')) : (trip ? trip.name + ': ' : '') + (firstLine || 'a change');
-      const d = await call({ op: 'ask.send', kind, title, text, docUrl: doc || undefined, file, tripId: trip ? trip.id : undefined, tripName: kind === 'new' ? name || undefined : trip && trip.name, replyTo: replyTo || undefined });
+      const title = isEp ? trip.name + ': episodes for ' + dayLabel(dayDate(trip, day)) : kind === 'new' ? (name || firstLine || (askFile ? askFile.name : 'An itinerary')) : (trip ? trip.name + ': ' : '') + (firstLine || 'a change');
+      const d = await call({ op: 'ask.send', kind, title, text, docUrl: doc || undefined, file, tripId: trip ? trip.id : undefined, tripName: kind === 'new' ? name || undefined : trip && trip.name, replyTo: replyTo || undefined, day: isEp ? day : undefined });
       if (!d.ok) throw new Error(d.error || 'Could not send.');
       asks.pending.push({ number: d.number, title, at: new Date().toISOString(), tripId: trip ? trip.id : null, local: true });
       if (replyTo) answered(replyTo, 'Asked for something different instead (request #' + d.number + ').');
       saveAsks();
       $('dlg-ask').close();
-      showToast('Sent to Claude. The answer shows up here, usually within a few minutes.');
+      showToast(isEp ? 'Sent to Claude. Writing episodes takes a while; they show up here when ready.' : 'Sent to Claude. The answer shows up here, usually within a few minutes.');
       render();
     } catch (e) {
       askErr(e instanceof TypeError ? 'Could not reach the relay. Check the connection and try again.' : e.message);
@@ -557,7 +563,11 @@
         if (asks.outbox.some((a) => a.id === x.id)) continue; // already answered here
         if (asks.suggestions[x.id] && asks.suggestions[x.id].sha === x.sha) continue;
         const g = await call({ op: 'ask.get', id: x.id });
-        if (g.ok) { if (!asks.suggestions[x.id]) fresh++; asks.suggestions[x.id] = { sha: g.sha, s: g.suggestion, at: Date.now() }; }
+        if (g.ok) {
+          if (!asks.suggestions[x.id]) fresh++;
+          asks.suggestions[x.id] = { sha: g.sha, s: g.suggestion, at: Date.now() };
+          if (g.suggestion && Array.isArray(g.suggestion.episodes) && T.refreshLibrary) T.refreshLibrary();
+        }
       }
       saveAsks();
       if (fresh) showToast(fresh === 1 ? 'Claude\u2019s suggestion is ready.' : fresh + ' suggestions from Claude are ready.');
@@ -580,7 +590,7 @@
       if (trip ? s.tripId !== trip.id : false) return;
       const c = mk('button', 'cl-card'); c.type = 'button';
       const target = s.tripId && tripById(s.tripId);
-      const head = s.trip ? 'A new trip from Claude: ' + ((s.trip && s.trip.name) || 'untitled') : (s.ops && s.ops.length ? 'Claude suggests ' + s.ops.length + (s.ops.length === 1 ? ' change' : ' changes') : 'Claude has a question') + (target && !trip ? ' to ' + target.name : '');
+      const head = Array.isArray(s.episodes) ? (s.episodes.length === 1 ? 'A new episode is ready' : s.episodes.length + ' new episodes are ready') + (target && !trip ? ' for ' + target.name : '') : s.trip ? 'A new trip from Claude: ' + ((s.trip && s.trip.name) || 'untitled') : (s.ops && s.ops.length ? 'Claude suggests ' + s.ops.length + (s.ops.length === 1 ? ' change' : ' changes') : 'Claude has a question') + (target && !trip ? ' to ' + target.name : '');
       c.append(mk('strong', '', head), mk('small', '', (s.summary || '').slice(0, 140) || 'Tap to look it over.'));
       c.addEventListener('click', () => openReview(id));
       box.append(c);
@@ -616,7 +626,7 @@
     const s = rec.s || {};
     cl = { id, s };
     const target = s.tripId ? tripById(s.tripId) : null;
-    $('cl-title').textContent = s.trip ? 'A new trip from Claude' : 'Claude\u2019s suggestion' + (target ? ' for ' + target.name : '');
+    $('cl-title').textContent = Array.isArray(s.episodes) ? 'New episodes' + (target ? ' for ' + target.name : '') : s.trip ? 'A new trip from Claude' : 'Claude\u2019s suggestion' + (target ? ' for ' + target.name : '');
     $('cl-summary').textContent = s.summary || '';
     const q = $('cl-questions'); q.textContent = '';
     const qs = Array.isArray(s.questions) ? s.questions.filter(Boolean) : [];
@@ -626,7 +636,16 @@
     const warn = (m) => { $('cl-warn').textContent = m; $('cl-warn').hidden = !m; };
     warn('');
     const apply = $('cl-apply');
-    if (s.trip) {
+    if (Array.isArray(s.episodes)) {
+      const ul = mk('div', 'trip-eps');
+      s.episodes.forEach((e) => {
+        const b = btn('trip-ep', '', () => { $('dlg-claude').close(); location.hash = '#/e/' + encodeURIComponent(e.id); });
+        b.append(mk('strong', '', e.title || e.id), mk('small', '', (e.minutes ? e.minutes + ' min \u00b7 ' : '') + 'Open the episode'));
+        ul.append(b);
+      });
+      bodyEl.append(ul, mk('p', 'fine', 'The text reads aloud now; the recorded voices follow in about half an hour. Listen buttons on the day link to them.'));
+      apply.hidden = false; apply.textContent = 'Got it';
+    } else if (s.trip) {
       const t = normTrip(s.trip);
       bodyEl.append(mk('p', 'fine', t.name + ' \u00b7 ' + tripDates(t) + ' \u00b7 ' + t.days.length + (t.days.length === 1 ? ' day' : ' days')));
       t.days.forEach((d, di) => {
@@ -662,6 +681,7 @@
   function applyReview() {
     if (!cl) return;
     const { id, s } = cl;
+    if (Array.isArray(s.episodes)) { $('dlg-claude').close(); answered(id, 'Seen the new episodes.'); render(); return; }
     if (s.trip) {
       const t = normTrip(Object.assign({}, s.trip, { id: uid('t'), created: Date.now(), updated: Date.now(), sample: undefined }));
       remember(null, 'Trip added.');
@@ -669,6 +689,7 @@
       $('dlg-claude').close();
       answered(id, 'Added the trip "' + t.name + '" as suggested.');
       offerUndo('Trip added.');
+      locateLater(t, null, true);
       location.hash = '#/trip/' + encodeURIComponent(t.id);
       return;
     }
@@ -679,7 +700,9 @@
     $('dlg-claude').close();
     if (!keep.length) { answered(id, 'Applied none of the changes.'); render(); return; }
     const texts = keep.map((op) => opText(trip, op));
+    const before = new Set(trip.days.flatMap((d) => d.stops.map((x) => x.id)));
     commit(trip, keep.length === 1 ? 'Claude\u2019s change applied.' : keep.length + ' of Claude\u2019s changes applied.', () => applyOps(trip, keep));
+    locateLater(trip, new Set(trip.days.flatMap((d) => d.stops.map((x) => x.id)).filter((x) => !before.has(x))), true);
     answered(id, 'Applied: ' + texts.join('; ') + (left.length ? '. Not applied: ' + left.join('; ') : '') + '.');
   }
   function rejectReview() {
@@ -1016,6 +1039,12 @@
     if (!day.stops.length) ol.append(mk('li', 'fine day-empty', 'Nothing planned for this day.'));
     box.append(ol);
     box.append(btn('ghost small', '＋ Add a stop', () => openStopForm(trip, di, null)));
+    if (canEpisodes() && day.stops.some((s) => hasLoc(s) && s.kind !== 'travel')) {
+      const waiting = asks.pending.some((p) => p.tripId === trip.id && /episodes for/.test(p.title) && p.title.endsWith(dayLabel(date)));
+      const eb = btn('ghost wide', waiting ? 'Claude is writing episodes for this day\u2026' : 'Make episodes for this day', () => openAsk('episodes', trip, null, di));
+      eb.disabled = waiting;
+      box.append(eb);
+    }
     drawDayMap(mapBox, day.stops, 'day', (s) => { const el = $('stop-' + s.id); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); } });
   }
 
@@ -1143,6 +1172,7 @@
     const box = $('sact-opts'); box.textContent = '';
     const opt = (text, sub, fn, cls) => { const b = mk('button', 'opt' + (cls ? ' ' + cls : '')); b.type = 'button'; b.append(mk('span', '', text)); if (sub) b.append(mk('small', '', sub)); b.addEventListener('click', () => { $('dlg-sact').close(); fn(); }); box.append(b); };
     opt('Save a copy', 'A file you can keep or open on another phone', () => exportTrip(trip));
+    if (trip.days.some((d) => d.stops.some((x) => !hasLoc(x) && x.kind !== 'travel'))) opt('Find missing map pins', 'Searches for stops without a pin; only clear matches are kept', () => { showToast('Searching\u2026'); locateLater(trip, null, false); });
     opt('Clear all check-offs', 'Puts every stop back to still to do', () => commit(trip, 'Check-offs cleared.', () => trip.days.forEach((d) => d.stops.forEach((s) => { s.status = 'todo'; s.at = null; }))));
     opt('Delete this trip', 'You can undo it straight after', () => {
       remember(null, 'Trip deleted.');
@@ -1248,7 +1278,7 @@
   }
   // Coordinates or a Google Maps link are read straight away; anything else is a place search (OpenStreetMap's Nominatim).
   function parseCoords(q) {
-    const m = q.match(/@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) || q.match(/[?&](?:q|query|destination|ll)=(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) || q.match(/^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/);
+    const m = q.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/) || q.match(/@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) || q.match(/[?&](?:q|query|destination|ll)=(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) || q.match(/^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/);
     if (!m) return null;
     const lat = parseFloat(m[1]), lon = parseFloat(m[2]);
     return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
@@ -1284,13 +1314,68 @@
     const list = r.ok ? await r.json() : [];
     return list.map((p) => ({ name: p.name || p.display_name.split(',')[0], sub: p.display_name, full: p.display_name, lat: parseFloat(p.lat), lon: parseFloat(p.lon) }));
   }
+  // The place a full Google Maps link names: "q=Name, address" or ".../maps/place/Name+Address/...".
+  function mapsLabel(url) {
+    try {
+      const u = new URL(url);
+      const q = u.searchParams.get('q') || u.searchParams.get('query') || '';
+      if (q && !/^-?\d+\.\d+,\s*-?\d+\.\d+$/.test(q)) return q.trim();
+      const m = u.pathname.match(/\/maps\/place\/([^/]+)/);
+      return m ? decodeURIComponent(m[1].replace(/\+/g, ' ')).trim() : '';
+    } catch (e) { return ''; }
+  }
+  // Pins for stops that came without one (from Claude, or typed in): search each by name (and address) near the
+  // trip's other stops, and keep a result only when it clearly is that place. Anything unclear stays as it was.
+  const FILLER = /^(lunch|dinner|breakfast|brunch|drinks?|coffee|tea|cocktails?|nightcap|snack|visit|tour|tickets?|walk)( at| to| in| of| on)?\s+/;
+  const words = (t) => plain(t).replace(FILLER, '').split(' ').filter((w) => w.length > 2).map((w) => (w.length > 4 ? w.replace(/s$/, '') : w));
+  function sameName(stopName, found) {
+    const a = words(stopName), b = new Set(words(found));
+    if (!a.length || !b.size) return false;
+    return a.filter((w) => b.has(w)).length / a.length >= 0.6;
+  }
+  async function locateStops(trip, ids) {
+    const pinned = trip.days.flatMap((d) => d.stops).filter(hasLoc);
+    if (!pinned.length || !T.online()) return 0;
+    const near = { lat: pinned.reduce((a, x) => a + x.lat, 0) / pinned.length, lon: pinned.reduce((a, x) => a + x.lon, 0) / pinned.length };
+    const want = trip.days.flatMap((d) => d.stops).filter((s) => !hasLoc(s) && s.kind !== 'travel' && (!ids || ids.has(s.id))).slice(0, 25);
+    let found = 0;
+    for (const s of want) {
+      const q = words(s.name).join(' ') + (s.where ? ', ' + s.where : '');
+      let list = [];
+      try { list = await photon(q, near); } catch (e) { /* skip */ }
+      const hit = list.find((p) => metres(near, p) < 25000 && sameName(s.name, p.name));
+      if (hit) { s.lat = hit.lat; s.lon = hit.lon; if (!s.where) s.where = hit.full.slice(0, 200); found++; }
+      await new Promise((r) => setTimeout(r, 350)); // gentle on the free search service
+    }
+    return found;
+  }
+  async function locateLater(trip, ids, quiet) {
+    const n = await locateStops(trip, ids);
+    if (n) { save(trip); if (tripsVisible() && !dialogOpen()) render(); }
+    if (n || !quiet) showToast(n ? 'Found map pins for ' + n + (n === 1 ? ' stop.' : ' stops.') : 'No clear matches for the stops without pins.');
+  }
   async function findPlace() {
     const q = $('sf-q').value.trim(), out = $('sf-results');
     out.textContent = '';
     if (!q) return;
     const c = parseCoords(q);
     if (c) { setLoc(c.lat, c.lon, true); out.append(mk('li', 'fine', 'Location set from what you pasted.')); return; }
-    if (/maps\.app\.goo\.gl|goo\.gl\/maps/.test(q)) { out.append(mk('li', 'fine', 'That short Google Maps link does not say where the place is. Open it, then copy the address (or the long link from the address bar) and paste that here.')); return; }
+    if (/maps\.app\.goo\.gl|goo\.gl\/maps/.test(q)) {
+      const short = (q.match(/https?:\/\/\S+/) || [q])[0];
+      if (!T.relayReady() || !store.get('tp.maps.ok', false) || !T.online()) { out.append(mk('li', 'fine', 'That short Google Maps link does not say where the place is. Open it, then copy the address (or the long link from the address bar) and paste that here.')); return; }
+      out.append(mk('li', 'fine', 'Opening the Google Maps link\u2026'));
+      let url = '';
+      try { const r = await T.relayPost({ op: 'maps.resolve', url: short }); if (r.ok) url = r.data.url; } catch (e) { /* below */ }
+      out.textContent = '';
+      if (!url) { out.append(mk('li', 'fine', 'Could not open that link. Open it in Google Maps and copy the address instead.')); return; }
+      const label = mapsLabel(url);
+      if (label && !$('sf-name').value.trim()) $('sf-name').value = label.split(',')[0].slice(0, 80);
+      const at = parseCoords(url);
+      if (at) { setLoc(at.lat, at.lon, true); $('sf-q').value = label || url; out.append(mk('li', 'fine', 'Location set from the Google Maps link.')); return; }
+      if (!label) { out.append(mk('li', 'fine', 'That link did not say where the place is. Copy its address instead.')); return; }
+      $('sf-q').value = label; // name and address: search for them
+      return findPlace();
+    }
     if (!T.online()) { out.append(mk('li', 'fine', 'Searching needs a connection. You can tap the map or paste coordinates instead.')); return; }
     out.append(mk('li', 'fine', 'Searching…'));
     const near = searchNear();
@@ -1410,5 +1495,5 @@
   setInterval(() => { if (tripsVisible() && !document.hidden) runSync(); else drawSync(); }, 60000);
   syncSoon(3000);
 
-  window.TPTrips = { route, backHash, _test: { listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
+  window.TPTrips = { route, backHash, _test: { locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
 })();

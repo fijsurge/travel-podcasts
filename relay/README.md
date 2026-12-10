@@ -81,3 +81,8 @@ The scheduled Claude task, which a new `trip-request` issue starts within a minu
 What you chose goes back to the request as a comment, so Claude learns what you like (`profile.md` in that repository).
 Claude never changes a trip itself. The app shows these buttons only once the Worker has this update.
 
+**Episodes for a day** (a day's **Make episodes for this day**) use the same route: the request stays private, and
+Claude adds the finished walking-tour episodes to the public repository without dates, hotels, bookings or notes.
+
+**Google Maps share links:** `maps.resolve` follows a `maps.app.goo.gl` short link (fetching only Google's short-link
+hosts) and returns the full Maps link, so the app can read the place from it.
