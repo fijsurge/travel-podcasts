@@ -1206,7 +1206,9 @@
       });
     };
     const strip = mk('div', 'time-edit');
-    const lab = mk('label', 'time-edit-at', 'Time ');
+    const lab = mk('label', 'time-edit-at');
+    if (window.TPUI) lab.append(window.TPUI.ico('clock'));
+    lab.append('Time ');
     const inp = mk('input', 'st-time-in'); inp.type = 'time';
     inp.value = s.time || hhmm(row.start);
     inp.dataset.mic = 'off';
@@ -1219,9 +1221,10 @@
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); touched = true; saveTime(); } });
     const chips = mk('div', 'time-edit-parts');
     chips.append(mk('span', 'fine', 'Or roughly:'));
-    ['morning', 'afternoon', 'evening', ''].forEach((v) => {
+    [{ v: 'morning', icon: 'sunrise' }, { v: 'afternoon', icon: 'sun' }, { v: 'evening', icon: 'moon' }, { v: '', icon: 'clock-fading' }].forEach(({ v, icon }) => {
       const on = !s.time && (s.part || '') === v;
-      const b = btn('chip-btn' + (on ? ' on' : ''), PARTS[v], () => save('', v, v ? s.name + ' now in the ' + PARTS[v].toLowerCase() + '.' : s.name + ' has no set time now.'));
+      const b = btn('btn-sm ghost part-btn' + (on ? ' on' : ''), PARTS[v], () => save('', v, v ? s.name + ' now in the ' + PARTS[v].toLowerCase() + '.' : s.name + ' has no set time now.'));
+      b.dataset.icon = icon;
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
       chips.append(b);
     });

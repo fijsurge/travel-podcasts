@@ -612,7 +612,9 @@ dialog.map-full[open] { display: flex; flex-direction: column; }
 .time-edit-at { display: flex; align-items: center; gap: 8px; font-weight: 650; }
 .time-edit-parts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .time-edit-parts .fine { margin: 0; }
-.time-edit .chip-btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.time-edit .part-btn { min-height: 44px; padding: 0 14px; gap: 6px; }
+.time-edit .part-btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.time-edit-at .ico { width: 1.25rem; height: 1.25rem; flex: none; }
 .st-time-in { font: inherit; font-size: .95rem; padding: 6px 4px; min-height: 44px; border: 2px solid var(--signal); border-radius: 8px; background: var(--surface); color: inherit; }
 .st-time small { color: var(--muted); font-size: .85rem; }
 .st-main { flex: 1; min-width: 0; text-align: left; background: transparent; border: 0; padding: 8px 0; display: grid; gap: 1px; color: inherit; }
