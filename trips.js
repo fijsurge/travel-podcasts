@@ -1177,8 +1177,45 @@
     if (s.fixed) bits.push('Fixed');
     return bits.join(' · ');
   }
-  function timeCell(row) {
-    const c = mk('div', 'st-time');
+  // The time on a stop row is a button: tap it to change the time right there, without opening the stop.
+  // Picking a time on a phone saves straight away; typing saves on Enter or on leaving the box. Empty means no set time.
+  function timeCell(row, trip) {
+    const s = row.s;
+    if (!trip) return timeShow(row, mk('div', 'st-time'));
+    const c = timeShow(row, mk('button', 'st-time st-time-btn'));
+    c.type = 'button'; c.dataset.icon = 'none';
+    c.setAttribute('aria-label', 'Change the time for ' + s.name);
+    c.addEventListener('click', () => {
+      const inp = mk('input', 'st-time-in'); inp.type = 'time';
+      inp.value = s.time || hhmm(row.start);
+      inp.dataset.mic = 'off';
+      inp.setAttribute('aria-label', 'Time for ' + s.name);
+      const wrap = mk('div', 'st-time editing'); wrap.append(inp);
+      c.replaceWith(wrap);
+      let done = false, touched = false;
+      const finish = (keep) => {
+        if (done) return; done = true;
+        const v = inp.value || '';
+        if (!keep || !touched || v === (s.time || '')) { wrap.replaceWith(c); return; }
+        commit(trip, v ? s.name + ' now at ' + clock(hm(v)) + '.' : s.name + ' has no set time now.', () => {
+          const f = findStop(trip, s.id); if (!f) return;
+          const st = trip.days[f.d].stops[f.i];
+          st.time = v; if (v) st.part = '';
+        });
+      };
+      inp.addEventListener('input', () => { touched = true; });
+      inp.addEventListener('change', () => { touched = true; if (matchMedia('(pointer: coarse)').matches) finish(true); });
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); touched = true; finish(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); finish(false); c.focus(); }
+      });
+      inp.addEventListener('blur', () => finish(true));
+      inp.focus();
+      try { if (inp.showPicker) inp.showPicker(); } catch (e) { /* the browser opens its own picker on focus, or the box takes typing */ }
+    });
+    return c;
+  }
+  function timeShow(row, c) {
     const s = row.s;
     if (s.time) {
       c.append(mk('strong', '', clock(hm(s.time))));
@@ -1270,7 +1307,7 @@
         dn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
         up.disabled = k === 0 && di === 0; dn.disabled = k === day.stops.length - 1 && di === trip.days.length - 1;
         mv.append(up, dn);
-        li.append(tickBtn(trip, s), timeCell(row), main, mv);
+        li.append(tickBtn(trip, s), timeCell(row, trip), main, mv);
         ol.append(li);
       });
       if (!day.stops.length) ol.append(mk('li', 'fine day-empty', 'Nothing planned yet.'));
