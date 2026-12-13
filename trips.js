@@ -1178,42 +1178,72 @@
     return bits.join(' · ');
   }
   // The time on a stop row is a button: tap it to change the time right there, without opening the stop.
-  // Picking a time on a phone saves straight away; typing saves on Enter or on leaving the box. Empty means no set time.
-  function timeCell(row, trip) {
+  // A strip opens under the row with the time picker and Morning / Afternoon / Evening / Any time to choose from.
+  // Picking a time on a phone saves straight away; typing saves on Enter or on leaving the box. Every change can be undone.
+  let closeTimeEdit = null;
+  function timeCell(row, trip, li) {
     const s = row.s;
     if (!trip) return timeShow(row, mk('div', 'st-time'));
     const c = timeShow(row, mk('button', 'st-time st-time-btn'));
     c.type = 'button'; c.dataset.icon = 'none';
     c.setAttribute('aria-label', 'Change the time for ' + s.name);
+    c.setAttribute('aria-expanded', 'false');
     c.addEventListener('click', () => {
-      const inp = mk('input', 'st-time-in'); inp.type = 'time';
-      inp.value = s.time || hhmm(row.start);
-      inp.dataset.mic = 'off';
-      inp.setAttribute('aria-label', 'Time for ' + s.name);
-      const wrap = mk('div', 'st-time editing'); wrap.append(inp);
-      c.replaceWith(wrap);
-      let done = false, touched = false;
-      const finish = (keep) => {
-        if (done) return; done = true;
-        const v = inp.value || '';
-        if (!keep || !touched || v === (s.time || '')) { wrap.replaceWith(c); return; }
-        commit(trip, v ? s.name + ' now at ' + clock(hm(v)) + '.' : s.name + ' has no set time now.', () => {
-          const f = findStop(trip, s.id); if (!f) return;
-          const st = trip.days[f.d].stops[f.i];
-          st.time = v; if (v) st.part = '';
-        });
-      };
-      inp.addEventListener('input', () => { touched = true; });
-      inp.addEventListener('change', () => { touched = true; if (matchMedia('(pointer: coarse)').matches) finish(true); });
-      inp.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); touched = true; finish(true); }
-        else if (e.key === 'Escape') { e.preventDefault(); finish(false); c.focus(); }
-      });
-      inp.addEventListener('blur', () => finish(true));
-      inp.focus();
-      try { if (inp.showPicker) inp.showPicker(); } catch (e) { /* the browser opens its own picker on focus, or the box takes typing */ }
+      const wasOpen = c.getAttribute('aria-expanded') === 'true';
+      if (closeTimeEdit) closeTimeEdit();
+      if (!wasOpen) openTimeEdit(trip, row, li, c);
     });
     return c;
+  }
+  function openTimeEdit(trip, row, li, c) {
+    const s = row.s;
+    const save = (time, part, text) => {
+      close();
+      if (time === (s.time || '') && part === (s.part || '')) return;
+      commit(trip, text, () => {
+        const f = findStop(trip, s.id); if (!f) return;
+        Object.assign(trip.days[f.d].stops[f.i], { time, part });
+      });
+    };
+    const strip = mk('div', 'time-edit');
+    const lab = mk('label', 'time-edit-at', 'Time ');
+    const inp = mk('input', 'st-time-in'); inp.type = 'time';
+    inp.value = s.time || hhmm(row.start);
+    inp.dataset.mic = 'off';
+    lab.append(inp);
+    let touched = false;
+    const saveTime = () => { if (touched && inp.value) save(inp.value, '', s.name + ' now at ' + clock(hm(inp.value)) + '.'); };
+    inp.addEventListener('input', () => { touched = true; });
+    inp.addEventListener('change', () => { touched = true; if (matchMedia('(pointer: coarse)').matches) saveTime(); });
+    inp.addEventListener('blur', () => { if (!matchMedia('(pointer: coarse)').matches) saveTime(); });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); touched = true; saveTime(); } });
+    const chips = mk('div', 'time-edit-parts');
+    chips.append(mk('span', 'fine', 'Or roughly:'));
+    ['morning', 'afternoon', 'evening', ''].forEach((v) => {
+      const on = !s.time && (s.part || '') === v;
+      const b = btn('chip-btn' + (on ? ' on' : ''), PARTS[v], () => save('', v, v ? s.name + ' now in the ' + PARTS[v].toLowerCase() + '.' : s.name + ' has no set time now.'));
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      chips.append(b);
+    });
+    const shut = btn('btn-sm ghost', 'Cancel', () => { close(); c.focus(); });
+    strip.append(lab, chips, shut);
+    li.append(strip);
+    li.classList.add('editing-time');
+    c.setAttribute('aria-expanded', 'true');
+    const outside = (e) => { if (!li.contains(e.target)) close(); };
+    const esc = (e) => { if (e.key === 'Escape') { close(); c.focus(); } };
+    function close() {
+      if (closeTimeEdit !== close) return;
+      closeTimeEdit = null;
+      strip.remove(); li.classList.remove('editing-time');
+      c.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', esc, true);
+    }
+    closeTimeEdit = close;
+    setTimeout(() => { if (closeTimeEdit === close) { document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', esc, true); } }, 0);
+    inp.focus();
+    try { if (inp.showPicker) inp.showPicker(); } catch (e) { /* the browser opens its own picker on focus, or the box takes typing */ }
   }
   function timeShow(row, c) {
     const s = row.s;
@@ -1307,7 +1337,7 @@
         dn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
         up.disabled = k === 0 && di === 0; dn.disabled = k === day.stops.length - 1 && di === trip.days.length - 1;
         mv.append(up, dn);
-        li.append(tickBtn(trip, s), timeCell(row, trip), main, mv);
+        li.append(tickBtn(trip, s), timeCell(row, trip, li), main, mv);
         ol.append(li);
       });
       if (!day.stops.length) ol.append(mk('li', 'fine day-empty', 'Nothing planned yet.'));

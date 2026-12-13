@@ -602,12 +602,18 @@ dialog.map-full[open] { display: flex; flex-direction: column; }
 .stop-row.fixed { border-left: 4px solid var(--signal); }
 .stop-row.done .st-name, .today-row.done .st-name { text-decoration: line-through; color: var(--muted); }
 .stop-row.skipped, .today-row.skipped { opacity: .7; }
-.st-time { width: 4.3rem; flex: none; display: grid; font-size: .92rem; line-height: 1.25; }
+.st-time { width: auto; min-width: 4.3rem; flex: none; display: grid; font-size: .92rem; line-height: 1.25; }
+.st-time strong, .st-time .est { white-space: nowrap; }
 .st-time .est { color: var(--muted); }
-.st-time-btn { border: 1px solid var(--line); background: var(--raised); border-radius: 8px; padding: 6px 5px; margin: 0; min-height: 44px; align-content: center; text-align: left; color: inherit; font-family: inherit; cursor: pointer; }
-.st-time-btn:hover, .st-time-btn:focus-visible { border-color: var(--signal); }
-.st-time.editing { width: auto; min-width: 4.3rem; }
-.st-time-in { font: inherit; font-size: .95rem; padding: 6px 4px; min-height: 44px; border: 2px solid var(--signal); border-radius: 8px; background: var(--surface); color: inherit; max-width: 8.5rem; }
+.st-time-btn { border: 1px solid var(--line); background: var(--raised); border-radius: 8px; padding: 6px 6px; margin: 0; min-height: 44px; align-content: center; text-align: left; color: inherit; font-family: inherit; cursor: pointer; }
+.st-time-btn:hover, .st-time-btn:focus-visible, .st-time-btn[aria-expanded="true"] { border-color: var(--signal); }
+.stop-row.editing-time { flex-wrap: wrap; }
+.time-edit { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 6px 6px 0; border-top: 1px solid var(--line); }
+.time-edit-at { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+.time-edit-parts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.time-edit-parts .fine { margin: 0; }
+.time-edit .chip-btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.st-time-in { font: inherit; font-size: .95rem; padding: 6px 4px; min-height: 44px; border: 2px solid var(--signal); border-radius: 8px; background: var(--surface); color: inherit; }
 .st-time small { color: var(--muted); font-size: .85rem; }
 .st-main { flex: 1; min-width: 0; text-align: left; background: transparent; border: 0; padding: 8px 0; display: grid; gap: 1px; color: inherit; }
 .st-name { font-weight: 650; overflow-wrap: anywhere; }
