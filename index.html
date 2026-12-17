@@ -537,6 +537,11 @@
     <label class="field">Number of days
       <input id="tf-days" type="number" min="1" max="60" inputmode="numeric">
     </label>
+    <div class="rp-kinds" id="tf-shift" role="radiogroup" aria-label="The stops" hidden>
+      <label><input type="radio" name="tf-move" value="keep" checked> Keep each stop on its date</label>
+      <label><input type="radio" name="tf-move" value="move"> Move the stops with the first day</label>
+    </div>
+    <p class="fine" id="tf-end"></p>
     <p class="error" id="tf-err" role="alert" hidden></p>
     <button class="primary wide" id="tf-save" type="button">Save</button>
     <button class="ghost wide" value="close">Cancel</button>
@@ -672,6 +677,26 @@
     <button class="ghost wide" id="cl-reply" type="button">Ask for something different</button>
     <button class="ghost wide danger-text" id="cl-reject" type="button">Turn it down</button>
     <button class="ghost wide" value="close">Decide later</button>
+  </form>
+</dialog>
+
+<!-- Turning down a suggestion: why, so Claude's next answer fits better -->
+<dialog id="dlg-reject">
+  <form method="dialog" class="sheet">
+    <h2>Why turn it down?</h2>
+    <p class="fine">Claude reads this, so the next answer fits better.</p>
+    <div class="rp-kinds" role="radiogroup" aria-label="Why">
+      <label><input type="radio" name="rj-why" value="Too many changes to check"> Too many changes to check</label>
+      <label><input type="radio" name="rj-why" value="The dates are wrong"> The dates are wrong</label>
+      <label><input type="radio" name="rj-why" value="Not what I asked for"> Not what I asked for</label>
+      <label><input type="radio" name="rj-why" value="Not needed any more"> Not needed any more</label>
+      <label><input type="radio" name="rj-why" value=""> Something else</label>
+    </div>
+    <label class="field">Anything to add? (optional)
+      <textarea id="rj-text" rows="2"></textarea>
+    </label>
+    <button class="primary wide" id="rj-send" type="button">Turn it down</button>
+    <button class="ghost wide" value="close">Cancel</button>
   </form>
 </dialog>
 

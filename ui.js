@@ -34,7 +34,7 @@
     [/ask claude|ask for something different|bring in an itinerary|import an itinerary|make episodes/i, 'sparkles'],
     [/check places|checking places/i, 'badge-check'],
     [/^slides|make slides|storybook/i, 'book-open'], [/open notebooklm/i, 'globe'],
-    [/running behind|rework/i, 'alarm-clock'], [/fit it back in|better time/i, 'clock'],
+    [/running behind|rework|min late/i, 'alarm-clock'], [/fit it back in|better time/i, 'clock'],
     [/mark as visited|^visited/i, 'check'], [/put back on the list|bring back|^undo/i, 'undo-2'], [/^skip/i, 'skip-forward'],
     [/clear all check-offs/i, 'rotate-ccw'], [/missing map pins|search for all of them/i, 'map-pin'],
     [/directions/i, 'navigation'], [/walk, bus or taxi/i, 'bus'], [/start the walk/i, 'footprints'],
@@ -49,7 +49,8 @@
     [/^more\b/i, 'ellipsis'], [/details|read all|see all/i, 'list'],
     [/check again|newest version|update now|refresh/i, 'refresh-cw'],
     [/save and test/i, 'plug-zap'], [/save and check/i, 'key-round'], [/share/i, 'share-2'],
-    [/^(save|set)\b/i, 'save'], [/^(apply|add this trip|got it|done|close|ok)\b/i, 'check'],
+    [/^untick all/i, 'list-x'], [/^tick all/i, 'list-checks'], [/recently deleted/i, 'archive-restore'],
+    [/^(save|set)\b/i, 'save'], [/^(apply|add this trip|use the new plan|got it|done|close|ok)\b/i, 'check'],
     [/turn it down/i, 'thumbs-down'], [/^(cancel|no thanks|not now|decide later)/i, 'x'],
     [/^episodes$/i, 'headphones'], [/^playlists$/i, 'list-music'], [/hidden episode/i, 'eye'],
     [/^version/i, 'layers'], [/^conversation/i, 'messages-square'], [/^narrated/i, 'book-open'],
@@ -64,7 +65,7 @@
   const FALLBACK = 'chevron-right';
   const SEL = 'button, a.opt, a.btn-sm, a.map-fab, a.linkish, a.place-link, a.wide-link';
   // Content rows and cards (they open something and show their own words) and controls that already draw an icon.
-  const SKIP = '.tile > button, .tick, .st-main, .row-title, .cont-card, .hit, .mini-open, .trip-ep, .chip-btn, .ch-list button, .t-btn, .leaflet-container *, .tabbar *, [data-icon="none"]';
+  const SKIP = '.tile > button, .cl-card, .trip-open, .tick, .st-main, .row-title, .cont-card, .hit, .mini-open, .trip-ep, .chip-btn, .ch-list button, .t-btn, .leaflet-container *, .tabbar *, [data-icon="none"]';
   const wordsOf = (el) => {
     const first = el.classList.contains('opt') ? el.querySelector(':scope > span:not(.ico)') : null;
     return ((first || el).textContent || '').replace(/\s+/g, ' ').trim();

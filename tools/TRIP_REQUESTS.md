@@ -12,7 +12,8 @@ family looks it over in the app and approves it, or not. **Claude never changes 
    Handle up to 4 per run, oldest first. If there are none, stop.
 2. Read `profile.md` at the repository root (create it if missing). It holds what Claude has learned about the family:
    pace, food, mobility, dislikes. Also read the last ~20 comments that start "From the app:" on closed `trip-request`
-   issues. They say what was approved, left out or turned down. Add lasting preferences to `profile.md` as short
+   issues. They say what was approved, left out or turned down, and why ("Turned down. Why: Too many changes to
+   check."). When a request repeats one that was turned down, answer it differently, as that reason says. Add lasting preferences to `profile.md` as short
    bullet points, and never add one-off details.
 3. Read the request. The issue body starts with lines like these:
    - `Kind: new trip | change to a trip | reply | episodes for a day | check the places | storybook for slides`
@@ -124,6 +125,13 @@ Write a one-line `summary`, such as "Storybook ready: 9 days, a Vibe Meter for e
 - **New trip** (`Kind: new trip`): give `trip` and leave out `ops` and `tripId`.
 - **Change** (`Kind: change to a trip`, or a reply about one): give `tripId` and `ops`, and leave out `trip`.
   Base the ops on the current `trips/<id>.json`. Use its stop ids, and its day indexes, which start at 0.
+- **A new plan for a trip** (a change that rewrites most of it): give `tripId` **and** a whole `trip`, and leave
+  out `ops`. The family sees it as one "Use the new plan" button, and can undo it. Do this whenever the change
+  would take **more than about 25 ops**, or the request brings a whole new or updated itinerary for the trip. The
+  family cannot check a long list of ticks on a phone: lists of 90 to 150 ops have all been turned down.
+  - Keep the ids of stops that stay the same (same place, same day), so their check-offs are kept. New stops need no id.
+  - Keep the trip's `name` unless asked to change it, and give the itinerary's own `start` and every day.
+  - Check the places the same way as for a new trip, and put `checks` in the file too.
 - **A reply to a new-trip suggestion:** send a whole new `trip` again.
 - **Check the places** (`Kind: check the places`): give `tripId`, `checks` and, for closed places, `ops` (see
   "Checking places").
@@ -230,7 +238,16 @@ Each op has `text` (what changes, for example "Add Pastéis de Belém after Bel�
 - `{"type":"remove","stopId":"…"}`.
 - `{"type":"retime","stopId":"…","to":"14:00"}`, `{"type":"move","stopId":"…","toDay":2,"beforeId":"…"}`,
   `{"type":"skip","stopId":"…"}`.
-- `{"type":"trip","set":{"name":"…","start":"YYYY-MM-DD"}}` and `{"type":"days","count":6}`: add days at the end.
+- `{"type":"trip","set":{"name":"…"}}`: rename the trip.
+- `{"type":"days","count":6}`: add days at the end, so the trip has 6 days.
+- `{"type":"days","before":2}`: add 2 days **at the start**. The first day moves 2 days earlier, so every stop keeps
+  its date. Use this when the trip now begins earlier. **Never** move every stop, and never change `start` with a
+  `trip` op for this: changing `start` moves every stop to a different date. Both can go in one op:
+  `{"type":"days","before":2,"count":15}`.
+  - Trip-wide ops are applied first. So in the same suggestion, every `toDay` counts from the **new** first day.
+    The app keeps a `before` op ticked, so the other ops always land on the right day.
+- A `move` keeps the stop's time. Add `"time":"HH:MM"` to set a new one; no separate `retime` is needed.
 
-Keep each op small and separate, so the family can tick the ones they want. Respect stops marked `fixed`, stops
+Keep each op small and separate, so the family can tick the ones they want. More than about 25 ops: send a new plan
+instead (see "The suggestion file"). Respect stops marked `fixed`, stops
 already `done`, and `profile.md`.

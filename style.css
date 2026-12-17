@@ -658,6 +658,7 @@ dialog.map-full[open] { display: flex; flex-direction: column; }
 .sg-item label { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
 .sg-item input { width: 22px; height: 22px; flex: none; margin-top: 2px; }
 .sg-item span { display: grid; gap: 2px; }
+.sg-all { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
 .sg-item small { color: var(--muted); }
 .sg-warn { color: var(--danger); font-weight: 650; margin: 4px 0; }
 .undo-bar {

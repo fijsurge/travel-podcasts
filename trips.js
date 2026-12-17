@@ -229,7 +229,7 @@
     dropped.sort((a, b) => order(a) - order(b)).forEach(({ s, before, meal }) => {
       if (meal != null) { ops.push({ type: 'skip', stopId: s.id, text: 'Skip ' + s.name, why: 'It would start at ' + clock(meal) + ', more than 2 hours after ' + clock(hm(s.time)) + '.' }); return; }
       const why = before ? 'No time for it before ' + before.name + ' at ' + clock(hm(before.time)) + '.' : 'No time left for it today.';
-      if (di + 1 < trip.days.length) ops.push({ type: 'move', stopId: s.id, toDay: di + 1, text: 'Move ' + s.name + ' to ' + dayLabel(dayDate(trip, di + 1)), why });
+      if (di + 1 < trip.days.length) ops.push({ type: 'move', stopId: s.id, toDay: di + 1, clearTime: true, text: 'Move ' + s.name + ' to ' + dayLabel(dayDate(trip, di + 1)), why });
       else ops.push({ type: 'skip', stopId: s.id, text: 'Skip ' + s.name, why: why + ' This is the last day of the trip.' });
     });
     return { ops, warnings };
@@ -283,7 +283,15 @@
         if (/^\d{4}-\d{2}-\d{2}$/.test(set.start || '')) trip.start = set.start;
         return;
       }
-      if (op.type === 'days') { const n = Math.min(60, Math.max(1, op.count | 0)); while (trip.days.length < n) trip.days.push({ id: uid('d'), stops: [] }); return; }
+      if (op.type === 'days') {
+        // "before": days added at the start. The first day moves earlier by as many, so every stop keeps its date.
+        const b = Math.min(60 - trip.days.length, Math.max(0, op.before | 0));
+        for (let i = 0; i < b; i++) trip.days.unshift({ id: uid('d'), stops: [] });
+        if (b) trip.start = addDays(trip.start, -b);
+        const n = Math.min(60, op.count | 0);
+        while (trip.days.length < n) trip.days.push({ id: uid('d'), stops: [] });
+        return;
+      }
       if (op.type === 'add') {
         const day = trip.days[op.toDay]; if (!day) return;
         const st = normStop(Object.assign({}, op.stop, { id: uid('s'), status: 'todo', at: null }));
@@ -302,7 +310,11 @@
       else if (op.type === 'skip') { f.s.status = 'skipped'; f.s.at = Date.now(); }
       else if (op.type === 'move' || op.type === 'place') {
         trip.days[f.d].stops.splice(f.i, 1);
-        Object.assign(f.s, { status: 'todo', at: null, time: '', part: op.type === 'move' ? f.s.part : '' });
+        // Claude's moves keep the stop's time (a whole day moving keeps its times); fitting a stop in, or pushing one to
+        // tomorrow because the day ran late, clears it.
+        const clear = op.type === 'place' || op.clearTime;
+        Object.assign(f.s, { status: 'todo', at: null, time: clear ? '' : f.s.time, part: op.type === 'place' ? '' : f.s.part });
+        if (/^\d{2}:\d{2}$/.test(op.time || '')) f.s.time = op.time;
         const list = (trip.days[op.toDay] || trip.days[f.d]).stops;
         const j = op.beforeId ? list.findIndex((x) => x.id === op.beforeId) : -1;
         if (j >= 0) list.splice(j, 0, f.s); else list.push(f.s);
@@ -640,6 +652,17 @@
     setTimeout(runAsks, 300);
   }
 
+  // What a suggestion is, in one place, so the card, the sheet and its buttons always agree. A whole trip comes first:
+  // a new trip also carries the places Claude checked, and must still read as a new trip. A whole trip for a trip
+  // already on this phone is a new plan for it; if that trip is gone, it can still be added as a new one.
+  function sgKind(s) {
+    if (s.brief) return 'brief';
+    if (Array.isArray(s.episodes)) return 'episodes';
+    if (s.trip && typeof s.trip === 'object') return s.tripId && tripById(s.tripId) ? 'plan' : 'trip';
+    if (Array.isArray(s.checks) && s.checks.length) return 'checks';
+    return 'ops';
+  }
+
   // The "Claude" cards: on the list page everything, on a trip page what belongs to that trip.
   function claudeBox(trip) {
     const box = mk('div', 'claude-box');
@@ -649,7 +672,13 @@
       const c = mk('button', 'cl-card'); c.type = 'button';
       const target = s.tripId && tripById(s.tripId);
       const nClosed = Array.isArray(s.checks) ? s.checks.filter((c) => c && c.status !== 'open').length : 0;
-      const head = s.brief ? 'Your storybook for the slides is ready' + (target && !trip ? ': ' + target.name : '') : Array.isArray(s.checks) ? 'Claude checked the places' + (target && !trip ? ' for ' + target.name : '') + (nClosed ? ': ' + nClosed + ' need a look' : ': all open') : Array.isArray(s.episodes) ? (s.episodes.length === 1 ? 'A new episode is ready' : s.episodes.length + ' new episodes are ready') + (target && !trip ? ' for ' + target.name : '') : s.trip ? 'A new trip from Claude: ' + ((s.trip && s.trip.name) || 'untitled') : (s.ops && s.ops.length ? 'Claude suggests ' + s.ops.length + (s.ops.length === 1 ? ' change' : ' changes') : 'Claude has a question') + (target && !trip ? ' to ' + target.name : '');
+      const k = sgKind(s), forT = target && !trip ? ' for ' + target.name : '';
+      const head = k === 'brief' ? 'Your storybook for the slides is ready' + (target && !trip ? ': ' + target.name : '')
+        : k === 'episodes' ? (s.episodes.length === 1 ? 'A new episode is ready' : s.episodes.length + ' new episodes are ready') + forT
+        : k === 'plan' ? 'A new plan from Claude' + forT
+        : k === 'trip' ? 'A new trip from Claude: ' + (s.trip.name || 'untitled')
+        : k === 'checks' ? 'Claude checked the places' + forT + (nClosed ? ': ' + nClosed + ' need a look' : ': all open')
+        : (s.ops && s.ops.length ? 'Claude suggests ' + s.ops.length + (s.ops.length === 1 ? ' change' : ' changes') : 'Claude has a question') + (target && !trip ? ' to ' + target.name : '');
       c.append(mk('strong', '', head), mk('small', '', (s.summary || '').slice(0, 140) || 'Tap to look it over.'));
       c.addEventListener('click', () => openReview(id));
       box.append(c);
@@ -677,7 +706,7 @@
   function opText(trip, op) {
     if (op.text) return op.text;
     const f = op.stopId && findStop(trip, op.stopId), n = f ? f.s.name : '';
-    return { add: 'Add ' + ((op.stop && op.stop.name) || 'a stop') + ' on day ' + (op.toDay + 1), edit: 'Change ' + n, remove: 'Remove ' + n, retime: 'Move ' + n + ' to ' + op.to, skip: 'Skip ' + n, move: 'Move ' + n + ' to day ' + (op.toDay + 1), place: 'Move ' + n + ' to day ' + (op.toDay + 1), trip: 'Change the trip details', days: 'Make the trip ' + op.count + ' days' }[op.type] || 'A change';
+    return { add: 'Add ' + ((op.stop && op.stop.name) || 'a stop') + ' on day ' + (op.toDay + 1), edit: 'Change ' + n, remove: 'Remove ' + n, retime: 'Move ' + n + ' to ' + op.to, skip: 'Skip ' + n, move: 'Move ' + n + ' to day ' + (op.toDay + 1), place: 'Move ' + n + ' to day ' + (op.toDay + 1), trip: 'Change the trip details', days: op.before ? 'Add ' + op.before + (op.before === 1 ? ' day' : ' days') + ' at the start' + (op.count ? ', making ' + op.count + ' days' : '') : 'Make the trip ' + op.count + ' days' }[op.type] || 'A change';
   }
 
   function openReview(id) {
@@ -685,7 +714,8 @@
     const s = rec.s || {};
     cl = { id, s };
     const target = s.tripId ? tripById(s.tripId) : null;
-    $('cl-title').textContent = s.brief ? 'Storybook for the slides' : Array.isArray(s.checks) ? 'Places checked' + (target ? ' for ' + target.name : '') : Array.isArray(s.episodes) ? 'New episodes' + (target ? ' for ' + target.name : '') : s.trip ? 'A new trip from Claude' : 'Claude\u2019s suggestion' + (target ? ' for ' + target.name : '');
+    const kind = sgKind(s);
+    $('cl-title').textContent = { brief: 'Storybook for the slides', episodes: 'New episodes' + (target ? ' for ' + target.name : ''), plan: 'A new plan for ' + (target ? target.name : 'your trip'), trip: 'A new trip from Claude', checks: 'Places checked' + (target ? ' for ' + target.name : '') }[kind] || 'Claude\u2019s suggestion' + (target ? ' for ' + target.name : '');
     $('cl-summary').textContent = s.summary || '';
     const q = $('cl-questions'); q.textContent = '';
     const qs = Array.isArray(s.questions) ? s.questions.filter(Boolean) : [];
@@ -695,7 +725,7 @@
     const warn = (m) => { $('cl-warn').textContent = m; $('cl-warn').hidden = !m; };
     warn('');
     const apply = $('cl-apply');
-    if (s.brief) {
+    if (kind === 'brief') {
       const b = normBrief(s.brief);
       if (!b) warn('This storybook came back empty. Ask again.');
       else {
@@ -705,7 +735,7 @@
       }
       if (!target) warn('That trip is not on this phone any more.');
       apply.hidden = !b || !target; apply.textContent = 'Keep it';
-    } else if (Array.isArray(s.episodes)) {
+    } else if (kind === 'episodes') {
       const ul = mk('div', 'trip-eps');
       s.episodes.forEach((e) => {
         const b = btn('trip-ep', '', () => { $('dlg-claude').close(); location.hash = '#/e/' + encodeURIComponent(e.id); });
@@ -714,8 +744,9 @@
       });
       bodyEl.append(ul, mk('p', 'fine', 'The text reads aloud now; the recorded voices follow in about half an hour. Listen buttons on the day link to them.'));
       apply.hidden = false; apply.textContent = 'Got it';
-    } else if (s.trip) {
+    } else if (kind === 'trip' || kind === 'plan') {
       const t = normTrip(s.trip);
+      if (kind === 'plan') bodyEl.append(mk('p', 'fine', 'This replaces the whole plan for ' + target.name + '. You can undo it.'));
       bodyEl.append(mk('p', 'fine', t.name + ' \u00b7 ' + tripDates(t) + ' \u00b7 ' + t.days.length + (t.days.length === 1 ? ' day' : ' days')));
       t.days.forEach((d, di) => {
         bodyEl.append(mk('h3', 'cl-day', dayLabel(dayDate(t, di), { weekday: 'long', day: 'numeric', month: 'long' })));
@@ -725,14 +756,16 @@
           const li = mk('li');
           li.append(mk('span', 't', x.time ? clock(hm(x.time)) : x.part ? PARTS[x.part] : ''));
           const n = mk('span', 'n'); n.append(mk('strong', '', x.name), mk('small', '', stopMeta(x) + (x.notes ? ' \u00b7 ' + x.notes.slice(0, 120) : '')));
-          if (x.go && (x.go.mode || x.go.how)) n.append(mk('small', '', 'Getting there: ' + legInfo({ kind: 'sight' }, x, x.go.min).text));
+          // A travel stop (a transfer, a flight) has no leg of its own, so legInfo gives nothing for it: show only real legs.
+          const gi = x.go && (x.go.mode || x.go.how) ? legInfo({ kind: 'sight' }, Object.assign({}, x, { kind: 'sight' }), x.go.min) : null;
+          if (gi) n.append(mk('small', '', 'Getting there: ' + gi.text));
           const pn = notesEl(x); if (pn) n.append(pn);
           const lk = linkEl(x, 'cl-link'); if (lk) n.append(lk);
           li.append(n); ul.append(li);
         });
         bodyEl.append(ul);
       });
-      apply.hidden = false; apply.textContent = 'Add this trip';
+      apply.hidden = false; apply.textContent = kind === 'plan' ? 'Use the new plan' : 'Add this trip';
     } else if ((Array.isArray(s.ops) && s.ops.length) || (Array.isArray(s.checks) && s.checks.length)) {
       const checks = Array.isArray(s.checks) ? s.checks : [], ops = Array.isArray(s.ops) ? s.ops : [];
       if (checks.length) {
@@ -752,12 +785,21 @@
       }
       if (!target) warn('That trip is not on this phone any more, so these changes cannot be applied.');
       const ul = mk('ul', 'sg-list');
+      // Days added at the start renumber the days the other changes point at, so that one cannot be left out.
+      const locked = (op) => op.type === 'days' && op.before > 0;
+      if (target && ops.filter((op) => opOk(target, op)).length > 5) {
+        const all = (on) => ul.querySelectorAll('input[type=checkbox]:not(:disabled)').forEach((c) => { c.checked = on; });
+        const row = mk('div', 'sg-all');
+        row.append(btn('btn-sm ghost', 'Tick all', () => all(true)), btn('btn-sm ghost', 'Untick all', () => all(false)));
+        bodyEl.append(row);
+      }
       ops.forEach((op, i) => {
         const ok = !!target && opOk(target, op);
         const li = mk('li', 'sg-item' + (ok ? '' : ' stale'));
         const lab = mk('label', '');
-        const cb = mk('input'); cb.type = 'checkbox'; cb.checked = ok; cb.disabled = !ok; cb.dataset.i = String(i);
-        const t = mk('span', ''); t.append(mk('strong', '', target ? opText(target, op) : op.text || 'A change'), mk('small', '', ok ? op.why || '' : 'That stop has changed since Claude looked, so this one is left out.'));
+        const cb = mk('input'); cb.type = 'checkbox'; cb.checked = ok; cb.disabled = !ok || locked(op); cb.dataset.i = String(i);
+        if (ok && locked(op)) cb.dataset.keep = '1';
+        const t = mk('span', ''); t.append(mk('strong', '', target ? opText(target, op) : op.text || 'A change'), mk('small', '', !ok ? 'That stop has changed since Claude looked, so this one is left out.' : locked(op) ? 'The other changes need this one.' : op.why || ''));
         const st = op.type === 'add' ? normStop(op.stop) : op.type === 'edit' && op.set && (op.set.name || op.set.url) ? normStop(Object.assign({}, target && findStop(target, op.stopId) ? editBase(findStop(target, op.stopId).s, op.set) : {}, op.set)) : null;
         lab.append(cb, t); li.append(lab);
         if (st) { const pn = notesEl(st); const lk = linkEl(st, 'cl-link'); if (pn || lk) { const x = mk('div', 'sg-extra'); if (pn) x.append(pn); if (lk) x.append(lk); li.append(x); } }
@@ -773,8 +815,9 @@
   function applyReview() {
     if (!cl) return;
     const { id, s } = cl;
-    if (Array.isArray(s.episodes)) { $('dlg-claude').close(); answered(id, 'Seen the new episodes.'); render(); return; }
-    if (s.brief) {
+    const kind = sgKind(s);
+    if (kind === 'episodes') { $('dlg-claude').close(); answered(id, 'Seen the new episodes.'); render(); return; }
+    if (kind === 'brief') {
       const t = tripById(s.tripId), b = normBrief(s.brief);
       $('dlg-claude').close();
       if (!t || !b) { answered(id, 'Could not keep the storybook.'); render(); return; }
@@ -783,7 +826,26 @@
       answered(id, 'Kept the storybook for slides.');
       return;
     }
-    if (s.trip) {
+    if (kind === 'plan') {
+      const t = tripById(s.tripId), plan = normTrip(s.trip);
+      // Stops Claude kept (same id) keep what happened to them here; every other stop gets a fresh id.
+      const had = new Map(); t.days.forEach((d) => d.stops.forEach((x) => had.set(x.id, x)));
+      plan.days.forEach((d) => d.stops.forEach((x) => {
+        const old = had.get(x.id);
+        if (old) { x.status = old.status; x.at = old.at; had.delete(x.id); } else x.id = uid('s');
+      }));
+      $('dlg-claude').close();
+      commit(t, 'New plan in place.', () => {
+        if (plan.name) t.name = plan.name;
+        t.start = plan.start; if (plan.tz) t.tz = plan.tz;
+        t.days = plan.days;
+        if (Array.isArray(s.checks) && s.checks.length) t.checked = Date.now();
+      });
+      locateLater(t, null, true);
+      answered(id, 'Used the new plan for "' + t.name + '".');
+      return;
+    }
+    if (kind === 'trip') {
       const t = normTrip(Object.assign({}, s.trip, { id: uid('t'), created: Date.now(), updated: Date.now(), sample: undefined, cal: undefined }));
       remember(null, 'Trip added.');
       trips.push(t); save(t);
@@ -798,7 +860,7 @@
     const checks = Array.isArray(s.checks) ? s.checks : [];
     const boxes = [...$('cl-body').querySelectorAll('input[type=checkbox]')];
     const keep = boxes.filter((c) => c.checked).map((c) => s.ops[+c.dataset.i]);
-    const left = boxes.filter((c) => !c.checked && !c.disabled).map((c) => opText(trip, s.ops[+c.dataset.i]));
+    const left = boxes.filter((c) => !c.checked && !c.disabled && !c.dataset.keep).map((c) => opText(trip, s.ops[+c.dataset.i]));
     $('dlg-claude').close();
     if (!keep.length && !checks.length) { answered(id, 'Applied none of the changes.'); render(); return; }
     const texts = keep.map((op) => opText(trip, op));
@@ -844,11 +906,21 @@
       if (await askCheck(t, true)) { showToast('Claude is checking the places for ' + t.name + ' before you go.'); return; }
     }
   }
+  // Turning down asks why (one tap, or say more), so the "From the app" note tells Claude what to do differently.
   function rejectReview() {
     if (!cl) return;
     $('dlg-claude').close();
-    answered(cl.id, 'Turned down.');
-    showToast('Turned down. Claude will see that.');
+    document.querySelectorAll('input[name=rj-why]').forEach((r) => { r.checked = false; });
+    $('rj-text').value = '';
+    $('dlg-reject').showModal();
+  }
+  function sendReject() {
+    if (!cl) return;
+    const why = (document.querySelector('input[name=rj-why]:checked') || {}).value || '';
+    const more = $('rj-text').value.replace(/\s+/g, ' ').trim().slice(0, 600);
+    $('dlg-reject').close();
+    answered(cl.id, 'Turned down.' + (why ? ' Why: ' + why + '.' : '') + (more ? ' They said: ' + more : ''));
+    showToast('Turned down. Claude will see why.');
     render();
   }
   function replyReview() {
@@ -1031,6 +1103,8 @@
     if (canAsk()) box.append(btn('ghost wide', 'Bring in an itinerary', () => openAsk('new', null)));
     const imp = btn('ghost wide', 'Open a trip file', () => $('trip-file').click());
     box.append(imp);
+    const binN = binList().length;
+    if (binN) box.append(btn('ghost wide', 'Recently deleted (' + binN + ')', openBin));
     box.append(mk('p', 'fine', 'Save a copy on a trip page writes a file you can keep as a backup or open on any phone.'));
     if (!trips.some((t) => t.sample === 'chicago')) {
       box.append(btn('linkish', 'Load the Chicago trip (for testing)', loadChicago));
@@ -1523,14 +1597,37 @@
   }
 
   /* ---------- trip form ---------- */
-  let tfTrip = null;
+  let tfTrip = null, tfDaysTouched = false;
+  const tfStops = () => !!tfTrip && tfTrip.days.some((d) => d.stops.length);
+  const tfKeep = () => document.querySelector('input[name=tf-move]:checked').value === 'keep';
+  const isoOk = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+  // How many days the new first day is before the old one (negative when it is later).
+  const tfEarlier = (start) => (tfTrip && isoOk(start) ? Math.round((parseISO(tfTrip.start) - parseISO(start)) / 864e5) : 0);
+  // Moving the first day keeps each stop on its date unless you choose otherwise. The number of days follows, so the
+  // last day stays put, until you change the number yourself.
+  function tfUpdate(e) {
+    const start = $('tf-start').value;
+    const moved = tfStops() && isoOk(start) && start !== tfTrip.start;
+    $('tf-shift').hidden = !moved;
+    if (e && e.target && e.target.id === 'tf-days') tfDaysTouched = true;
+    if (moved && !tfDaysTouched && (!e || e.target.id !== 'tf-days')) {
+      $('tf-days').value = Math.min(60, Math.max(1, tfTrip.days.length + (tfKeep() ? tfEarlier(start) : 0)));
+    }
+    if (!moved && tfTrip && !tfDaysTouched) $('tf-days').value = tfTrip.days.length;
+    const n = parseInt($('tf-days').value, 10);
+    $('tf-end').textContent = isoOk(start) && n >= 1 && n <= 60 ? 'Last day: ' + dayLabel(addDays(start, n - 1), { weekday: 'long', day: 'numeric', month: 'long' }) + '.' : '';
+    $('tf-err').hidden = true; delete $('tf-err').dataset.ok;
+  }
   function openTripForm(trip) {
     tfTrip = trip;
     $('trip-form-title').textContent = trip ? 'Edit trip' : 'New trip';
     $('tf-name').value = trip ? trip.name : '';
     $('tf-start').value = trip ? trip.start : todayISO();
     $('tf-days').value = trip ? trip.days.length : 3;
-    $('tf-err').hidden = true;
+    $('tf-err').hidden = true; delete $('tf-err').dataset.ok;
+    tfDaysTouched = false;
+    document.querySelector('input[name=tf-move][value=keep]').checked = true;
+    tfUpdate();
     $('dlg-trip').showModal();
     if (!trip) setTimeout(() => $('tf-name').focus(), 50);
   }
@@ -1549,17 +1646,19 @@
       return;
     }
     const t = tfTrip;
-    const lost = t.days.slice(n).reduce((a, d) => a + d.stops.length, 0);
+    // Old day i becomes new day i + off: with "keep", off is how many days earlier the trip now starts.
+    const off = tfStops() && tfKeep() ? tfEarlier(start) : 0;
+    const lost = t.days.reduce((a, d, i) => a + (i + off < 0 || i + off >= n ? d.stops.length : 0), 0);
     if (lost && !$('tf-err').dataset.ok) {
       $('tf-err').dataset.ok = '1';
-      return err('The last ' + (t.days.length - n) + ' day(s) have ' + lost + ' stop(s), which will be removed. Tap Save again to go ahead (you can undo it).');
+      return err(lost + (lost === 1 ? ' stop falls' : ' stops fall') + ' outside the new dates and will be removed. Tap Save again to go ahead. You can undo it.');
     }
     delete $('tf-err').dataset.ok;
     $('dlg-trip').close();
     commit(t, 'Trip updated.', () => {
+      const old = t.days;
       t.name = name; t.start = start;
-      if (n > t.days.length) for (let i = t.days.length; i < n; i++) t.days.push({ id: uid('d'), stops: [] });
-      else t.days.length = n;
+      t.days = Array.from({ length: n }, (_, i) => old[i - off] || { id: uid('d'), stops: [] });
     });
   }
   function openTripMore(trip) {
@@ -1569,13 +1668,48 @@
     opt('Save a copy', 'A file you can keep or open on another phone', () => exportTrip(trip));
     if (trip.days.some((d) => d.stops.some((x) => !hasLoc(x) && x.kind !== 'travel'))) opt('Find missing map pins', 'Searches for stops without a pin; only clear matches are kept', () => { showToast('Searching\u2026'); locateLater(trip, null, false); });
     opt('Clear all check-offs', 'Puts every stop back to still to do', () => commit(trip, 'Check-offs cleared.', () => trip.days.forEach((d) => d.stops.forEach((s) => { s.status = 'todo'; s.at = null; }))));
-    opt('Delete this trip', 'You can undo it straight after', () => {
+    opt('Delete this trip', 'You can bring it back for 30 days', () => {
       remember(null, 'Trip deleted.');
+      toBin(trip);
       calForget(trip);
       trips = trips.filter((t) => t.id !== trip.id); save();
       offerUndo('Trip deleted.');
       location.hash = '#/trips';
     }, 'danger');
+    $('dlg-sact').showModal();
+  }
+  // Deleted trips wait here on this phone for 30 days, under "Recently deleted" on the Trips page.
+  const BIN_DAYS = 30;
+  function binList() {
+    const keep = (store.get('tp.trips.bin', []) || []).filter((x) => x && x.trip && Date.now() - x.at < BIN_DAYS * 864e5);
+    return keep.slice(-10);
+  }
+  function toBin(trip) {
+    if (trip.sample) return;
+    store.set('tp.trips.bin', binList().filter((x) => x.trip.id !== trip.id).concat([{ at: Date.now(), trip: clone(trip) }]));
+  }
+  function openBin() {
+    const list = binList();
+    $('sact-title').textContent = 'Recently deleted';
+    const box = $('sact-opts'); box.textContent = '';
+    if (!list.length) box.append(mk('p', 'fine', 'Nothing here.'));
+    list.slice().reverse().forEach((x) => {
+      const t = normTrip(x.trip), n = t.days.reduce((a, d) => a + d.stops.length, 0);
+      const b = mk('button', 'opt'); b.type = 'button';
+      b.append(mk('span', '', 'Bring back ' + t.name), mk('small', '', tripDates(t) + ' \u00b7 ' + n + (n === 1 ? ' stop' : ' stops') + ' \u00b7 deleted ' + ago(new Date(x.at).toISOString())));
+      b.dataset.icon = 'undo-2';
+      b.addEventListener('click', () => {
+        $('dlg-sact').close();
+        store.set('tp.trips.bin', binList().filter((y) => y.at !== x.at));
+        if (tripById(t.id)) t.id = uid('t'); // already back on this phone (or from the other one): keep both
+        t.updated = Date.now();
+        remember(null, 'Trip brought back.');
+        trips.push(t); save(t);
+        offerUndo('Trip brought back.');
+        location.hash = '#/trip/' + encodeURIComponent(t.id);
+      });
+      box.append(b);
+    });
     $('dlg-sact').showModal();
   }
   function exportTrip(trip) {
@@ -2306,6 +2440,9 @@
   function wire() {
     $('trip-undo-btn').addEventListener('click', undo);
     $('tf-save').addEventListener('click', saveTripForm);
+    $('rj-send').addEventListener('click', sendReject);
+    ['tf-start', 'tf-days'].forEach((id) => { $(id).addEventListener('input', tfUpdate); $(id).addEventListener('change', tfUpdate); });
+    document.querySelectorAll('input[name=tf-move]').forEach((r) => r.addEventListener('change', tfUpdate));
     $('tf-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveTripForm(); } });
     $('dlg-trip').addEventListener('close', () => { delete $('tf-err').dataset.ok; });
     $('sf-save').addEventListener('click', saveStopForm);
