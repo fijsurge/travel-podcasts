@@ -2926,12 +2926,12 @@
   const hashText = (t) => { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(16).padStart(8, '0'); };
   async function appVersion(mode) {
     try {
-      const r = await fetch('app.js', { cache: mode });
+      const r = await fetch('sw.js', { cache: mode }); // sw.js changes with every update to any file
       if (!r.ok) return null;
       return hashText(await r.text());
     } catch (err) { return null; }
   }
-  // The browser may hand out an app.js up to 10 minutes old. So the first check compares the newest copy with the copy
+  // The browser may hand out an sw.js up to 10 minutes old. So the first check compares the newest copy with the copy
   // the page most likely started from (the cached one), instead of with itself.
   async function checkForUpdate() {
     if (appStamp === null) {
@@ -2953,7 +2953,7 @@
     const btn = (ev && ev.currentTarget) || $('app-reload'); btn.disabled = true; btn.textContent = 'Getting it…';
     try {
       const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update();
-      await Promise.all(['index.html', 'app.js', 'style.css', 'library.json', 'audio/manifest.json', 'sw.js'].map((u) => fetch(u, { cache: 'reload' }).catch(() => {})));
+      await Promise.all(['index.html', 'ui.js', 'app.js', 'trips.js', 'style.css', 'icons/sprite.svg', 'library.json', 'audio/manifest.json', 'sw.js'].map((u) => fetch(u, { cache: 'reload' }).catch(() => {})));
     } catch (err) { /* reload anyway */ }
     location.reload();
   }
