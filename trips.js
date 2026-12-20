@@ -758,7 +758,7 @@
           const n = mk('span', 'n'); n.append(mk('strong', '', x.name), mk('small', '', stopMeta(x) + (x.notes ? ' \u00b7 ' + x.notes.slice(0, 120) : '')));
           // A travel stop (a transfer, a flight) has no leg of its own, so legInfo gives nothing for it: show only real legs.
           const gi = x.go && (x.go.mode || x.go.how) ? legInfo({ kind: 'sight' }, Object.assign({}, x, { kind: 'sight' }), x.go.min) : null;
-          if (gi) n.append(mk('small', '', 'Getting there: ' + gi.text));
+          if (gi) n.append(legText('Getting there: ' + gi.text, x.go.mode ? legIcon(x) : ''));
           const pn = notesEl(x); if (pn) n.append(pn);
           const lk = linkEl(x, 'cl-link'); if (lk) n.append(lk);
           li.append(n); ul.append(li);
@@ -1115,6 +1115,16 @@
   const placeRef = (s) => (hasLoc(s) ? s.lat + ',' + s.lon : s.where || s.name);
   const legUrl = (a, b) => 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(placeRef(a)) + '&destination=' + encodeURIComponent(placeRef(b)) + '&travelmode=' + ((b.go && MODES[b.go.mode]) ? MODES[b.go.mode].g : 'walking');
   const LONG_WALK = 30;
+  // The icon for how you get to stop b: the mode you chose, or walking.
+  const MODE_ICON = { walk: 'footprints', transit: 'bus', taxi: 'car-taxi-front', car: 'car', bike: 'bike' };
+  const legIcon = (b) => MODE_ICON[(b && b.go && b.go.mode) || 'walk'] || 'footprints';
+  // A line of words about a leg, with its mode icon in front.
+  function legText(words, icon) {
+    const t = mk('small', 'tr-leg-text');
+    if (icon && window.TPUI) t.append(window.TPUI.ico(icon));
+    t.append(mk('span', '', words));
+    return t;
+  }
   // { text, warn } for the way from a to b.
   function legInfo(a, b, minutes) {
     if (!a || !b || a.kind === 'travel' || b.kind === 'travel') return null;
@@ -1134,6 +1144,7 @@
     const info = legInfo(prev, row.s, row.travel);
     if (!info && !(row.late > 0)) return null;
     const b = mk('button', 'leg-btn'); b.type = 'button';
+    if (info && !info.quiet) b.dataset.icon = legIcon(row.s);
     b.append(mk('span', '', row.late > 0 ? 'About ' + row.late + ' min late for this' + (info ? ' · ' + info.text : '') : info.text));
     if (info && !info.quiet) b.append(mk('span', 'leg-go', 'Route'));
     if (row.late > 0) li.classList.add('late');
@@ -1179,6 +1190,7 @@
         commit(trip, NAMES[m] + ' it is.', () => { b.go = normGo({ mode: m === 'walk' && !b.go ? '' : m, min: 0, how: b.go && b.go.mode === m ? b.go.how : '' }); });
       }, on ? 'on' : '');
       o.setAttribute('aria-pressed', on ? 'true' : 'false');
+      o.dataset.icon = MODE_ICON[m];
     });
     const dir = mk('a', 'opt'); dir.href = legUrl(a, b); dir.target = '_blank'; dir.rel = 'noopener';
     dir.append(mk('span', '', 'Directions in Google Maps'), mk('small', '', 'The route and the real time for ' + (cur ? MODES[cur].text.replace(/^by /, '') : 'walking')));
@@ -1480,10 +1492,12 @@
       const leg = prevStop && legInfo(prevStop, s, travelMin(prevStop, s));
       if (leg) {
         const lg = mk('div', 'tr-leg' + (leg.warn ? ' warn' : ''));
-        lg.append(mk('small', '', 'From ' + prevStop.name + ': ' + leg.text));
+        lg.append(legText('From ' + prevStop.name + ': ' + leg.text, leg.quiet ? '' : legIcon(s)));
         const acts = mk('span', 'tr-leg-acts');
         const d = mk('a', 'btn-sm ghost', 'Directions'); d.href = legUrl(prevStop, s); d.target = '_blank'; d.rel = 'noopener';
-        acts.append(d, btn('btn-sm ghost', 'Walk, bus or taxi?', () => openLeg(trip, prevStop, s), 'Choose how to get from ' + prevStop.name + ' to ' + s.name));
+        const pick = btn('btn-sm ghost', 'Walk, bus or taxi?', () => openLeg(trip, prevStop, s), 'Choose how to get from ' + prevStop.name + ' to ' + s.name);
+        pick.dataset.icon = legIcon(s);
+        acts.append(d, pick);
         lg.append(acts); mid.append(lg);
       }
       const pn = notesEl(s, true); if (pn) mid.append(pn);
