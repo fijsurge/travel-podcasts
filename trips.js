@@ -1682,10 +1682,10 @@
     opt('Save a copy', 'A file you can keep or open on another phone', () => exportTrip(trip));
     if (trip.days.some((d) => d.stops.some((x) => !hasLoc(x) && x.kind !== 'travel'))) opt('Find missing map pins', 'Searches for stops without a pin; only clear matches are kept', () => { showToast('Searching\u2026'); locateLater(trip, null, false); });
     opt('Clear all check-offs', 'Puts every stop back to still to do', () => commit(trip, 'Check-offs cleared.', () => trip.days.forEach((d) => d.stops.forEach((s) => { s.status = 'todo'; s.at = null; }))));
-    opt('Delete this trip', 'You can bring it back for 30 days', () => {
+    opt('Delete this trip', 'You can bring it back for 30 days' + (trip.cal && trip.cal.on ? '. Its calendar empties out.' : ''), () => {
       remember(null, 'Trip deleted.');
       toBin(trip);
-      calForget(trip);
+      calForget(trip, true);
       trips = trips.filter((t) => t.id !== trip.id); save();
       offerUndo('Trip deleted.');
       location.hash = '#/trips';
@@ -2050,7 +2050,7 @@
   const tzOf = (trip) => trip.tz || phoneTz();
   const calOf = (trip) => trip.cal || normCal({});
   const canCal = () => T.relayReady() && store.get('tp.cal.ok', false) === true && sync.can === true;
-  let calRec = Object.assign({ sent: {}, at: {}, clear: [], files: {} }, store.get('tp.cal', {}) || {});
+  let calRec = Object.assign({ sent: {}, at: {}, clear: [], files: {}, spare: [] }, store.get('tp.cal', {}) || {});
   const saveCal = () => store.set('tp.cal', calRec);
   // Minutes the zone is ahead of UTC at a moment.
   function tzOffset(ms, tz) {
@@ -2153,6 +2153,12 @@
         if (!live.has(key)) await call({ op: 'cal.put', key, ics: emptyIcs() });
         calRec.clear = calRec.clear.filter((k) => k !== key); delete calRec.sent[key]; delete calRec.at[key]; saveCal();
       }
+      // A link this phone sent that no trip uses any more (the other phone made a new one, say): empty it too.
+      for (const key of Object.keys(calRec.sent)) {
+        if (live.has(key)) continue;
+        await call({ op: 'cal.put', key, ics: emptyIcs() });
+        delete calRec.sent[key]; delete calRec.at[key]; saveCal();
+      }
       for (const [key, t] of live) {
         const ics = tripIcs(t, calEvents(t), true), sig = icsSig(ics);
         if (calRec.sent[key] !== sig) {
@@ -2167,8 +2173,17 @@
     if (calAgain) { calAgain = false; calPush(); }
   }
   // A deleted trip, a subscription turned off, or a new link: the old feed is emptied so calendars drop its events.
-  function calForget(trip) {
-    if (trip.cal && trip.cal.key && !calRec.clear.includes(trip.cal.key)) { calRec.clear.push(trip.cal.key); saveCal(); }
+  // spare: a deleted trip's link is kept for 60 days, so a new trip can take it over and calendars keep working.
+  function calForget(trip, spare) {
+    if (!trip.cal || !trip.cal.key) return;
+    if (!calRec.clear.includes(trip.cal.key)) calRec.clear.push(trip.cal.key);
+    if (spare && trip.cal.on) calRec.spare = [{ key: trip.cal.key, name: trip.name, at: Date.now() }].concat(calRec.spare.filter((x) => x.key !== trip.cal.key)).slice(0, 5);
+    saveCal();
+  }
+  // Links of deleted trips that no trip uses now, newest first.
+  function calSpares() {
+    const used = new Set(trips.map((t) => t.cal && t.cal.key).filter(Boolean));
+    return calRec.spare.filter((x) => Date.now() - x.at < 60 * 86400000 && !used.has(x.key));
   }
   function saveIcs(name, ics) {
     const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
@@ -2394,6 +2409,17 @@
       sub.append(mk('p', 'fine', 'Subscribe once. Your calendar then updates itself.'));
       const b = mk('button', 'primary wide', 'Subscribe in your calendar'); b.type = 'button';
       b.addEventListener('click', () => { trip.tz = tzOf(trip); trip.cal = Object.assign({}, c, { on: true, key: calKey() }); save(trip); drawCal(); calPush(); });
+      // A deleted trip's calendar is still in Google or Apple: this trip can fill it, with nothing to add again.
+      calSpares().forEach((x) => {
+        const o = mk('button', 'opt'); o.type = 'button'; o.dataset.icon = 'calendar-sync';
+        o.append(mk('span', '', 'Use the calendar of “' + x.name + '”'), mk('small', '', 'A deleted trip. Your calendar app then shows this trip instead.'));
+        o.addEventListener('click', () => {
+          calRec.spare = calRec.spare.filter((y) => y.key !== x.key); saveCal();
+          trip.tz = tzOf(trip); trip.cal = Object.assign({}, c, { on: true, key: x.key }); save(trip);
+          showToast('This trip now fills that calendar.'); drawCal(); calPush();
+        });
+        sub.append(o);
+      });
       sub.append(b);
     } else {
       sub.append(mk('p', 'fine', T.relayReady() ? 'Needs the newest relay (see relay/README.md).' : 'Needs the request relay with trip sharing (Settings).'));
