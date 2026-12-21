@@ -96,3 +96,40 @@ hosts) and returns the full Maps link, so the app can read the place from it.
 
 **Storybook for slides** (`ask.send` with `kind: "slides"` and a trip id) asks Claude for a NotebookLM source
 document for the trip. It stays in the private repository; the ping reports `slides: true`.
+
+## Google Calendar, written directly (optional)
+With this, a trip's **Calendar > Put it in Google Calendar** makes a calendar for the trip in your Google account, and
+every change to the plan shows there within a minute. Nothing to subscribe to, and no waiting for Google to re-read a link.
+
+The relay gets a Google key whose only permission is **calendar.app.created**: it can make calendars and change
+their events, but it **cannot see or change any of your other calendars**. Each trip's Google calendar is remembered as
+`calendars/<key>.google.json` in the private trips repository. Events you add to it by hand are left alone.
+**Stop the calendar** removes the Google calendar. Deleting a trip empties its calendar, and another trip can take it
+over (**Use the calendar of ...**) for 60 days.
+
+### Setup (about 15 minutes, once)
+1. Go to <https://console.cloud.google.com>, signed in with the Google account the calendars should go in.
+   Make a new project (top bar > project list > **New project**), named `PP Travels`.
+2. **APIs & Services > Library**: search **Google Calendar API** > **Enable**.
+3. **Google Auth Platform** (or **OAuth consent screen**) > **Get started**:
+   - App name `P&P Travels relay`, your email as support and contact email.
+   - Audience **External**. Create.
+4. **Audience** > **Publish app** > Confirm. (While it says "Testing", Google stops the key after 7 days.)
+5. **Data access** > **Add or remove scopes** > under "Manually add scopes" paste
+   `https://www.googleapis.com/auth/calendar.app.created` > **Add to table** > **Update** > **Save**.
+6. **Clients** > **Create client** > type **Web application**. Under **Authorized redirect URIs** add
+   `https://developers.google.com/oauthplayground`. Create, and copy the **Client ID** and **Client secret**.
+7. Open <https://developers.google.com/oauthplayground>:
+   - The gear (top right) > tick **Use your own OAuth credentials** > paste the Client ID and secret.
+   - On the left, in "Input your own scopes", paste `https://www.googleapis.com/auth/calendar.app.created` >
+     **Authorize APIs**.
+   - Sign in. Google says it has not verified the app (it is your own): **Advanced** > **Go to P&P Travels relay** >
+     **Continue**.
+   - **Exchange authorization code for tokens**. Copy the **Refresh token**.
+8. Cloudflare > the Worker > **Settings** > **Variables and Secrets** > add three **Secrets**:
+   `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`. Then update the Worker code (above).
+9. On each phone: **Settings > Request relay > Test**. A trip's Calendar sheet then shows **Put it in Google Calendar**.
+
+To share a trip calendar with someone, open it in Google Calendar on a computer > **Settings and sharing** >
+**Share with specific people**. To turn the whole thing off, delete the three secrets, or remove the relay's access at
+<https://myaccount.google.com/connections>.

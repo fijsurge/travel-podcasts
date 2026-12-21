@@ -69,7 +69,7 @@
   const CAL_ONLY = { timed: 'Timed stops and fixed bookings', all: 'Every stop', fixed: 'Fixed bookings only' };
   function normCal(c) {
     if (!c || typeof c !== 'object') return undefined;
-    return { on: !!c.on, key: /^[a-z0-9]{24,48}$/.test(c.key || '') ? c.key : '', only: CAL_ONLY[c.only] ? c.only : 'timed', alarm: [0, 10, 30, 60].includes(c.alarm) ? c.alarm : 0, notes: c.notes !== false };
+    return { on: !!c.on, key: /^[a-z0-9]{24,48}$/.test(c.key || '') ? c.key : '', only: CAL_ONLY[c.only] ? c.only : 'timed', alarm: [0, 10, 30, 60].includes(c.alarm) ? c.alarm : 0, notes: c.notes !== false, google: c.google === true }; // google: written straight into Google Calendar by the relay
   }
   function goodTz(z) {
     if (!z || typeof z !== 'string') return '';
@@ -423,6 +423,7 @@
         store.set('tp.asks.ck', !!(r.ok && r.data && r.data.check));
         store.set('tp.asks.sl', !!(r.ok && r.data && r.data.slides));
         store.set('tp.cal.ok', !!(r.ok && r.data && r.data.calendar));
+        store.set('tp.gcal.ok', !!(r.ok && r.data && r.data.google));
         const a = !!(r.ok && r.data && r.data.asks);
         if (a !== canAsk()) { store.set('tp.asks.ok', a); if (tripsVisible() && !dialogOpen()) setTimeout(render, 0); }
       }
@@ -2050,7 +2051,9 @@
   const tzOf = (trip) => trip.tz || phoneTz();
   const calOf = (trip) => trip.cal || normCal({});
   const canCal = () => T.relayReady() && store.get('tp.cal.ok', false) === true && sync.can === true;
-  let calRec = Object.assign({ sent: {}, at: {}, clear: [], files: {}, spare: [] }, store.get('tp.cal', {}) || {});
+  const canGoogle = () => canCal() && store.get('tp.gcal.ok', false) === true; // the relay can write to Google Calendar
+  // gsent/gat: what was last written to Google; drop: Google calendars to remove (Stop the calendar, a new link).
+  let calRec = Object.assign({ sent: {}, at: {}, clear: [], files: {}, spare: [], gsent: {}, gat: {}, drop: [] }, store.get('tp.cal', {}) || {});
   const saveCal = () => store.set('tp.cal', calRec);
   // Minutes the zone is ahead of UTC at a moment.
   function tzOffset(ms, tz) {
@@ -2149,21 +2152,33 @@
     calBusy = true;
     try {
       const live = new Map(trips.filter((t) => t.cal && t.cal.on && t.cal.key).map((t) => [t.cal.key, t]));
-      for (const key of calRec.clear.slice()) {
-        if (!live.has(key)) await call({ op: 'cal.put', key, ics: emptyIcs() });
-        calRec.clear = calRec.clear.filter((k) => k !== key); delete calRec.sent[key]; delete calRec.at[key]; saveCal();
+      const google = canGoogle();
+      for (const key of calRec.drop.slice()) {
+        if (!live.has(key) && google) await call({ op: 'gcal.drop', key });
+        calRec.drop = calRec.drop.filter((k) => k !== key); delete calRec.gsent[key]; delete calRec.gat[key]; saveCal();
       }
-      // A link this phone sent that no trip uses any more (the other phone made a new one, say): empty it too.
-      for (const key of Object.keys(calRec.sent)) {
-        if (live.has(key)) continue;
+      // Links no trip uses now (a deleted trip, or a link the other phone replaced): their calendars are emptied.
+      const gone = new Set(calRec.clear.concat(Object.keys(calRec.sent), Object.keys(calRec.gsent)).filter((k) => !live.has(k)));
+      for (const key of gone) {
         await call({ op: 'cal.put', key, ics: emptyIcs() });
-        delete calRec.sent[key]; delete calRec.at[key]; saveCal();
+        if (google) await call({ op: 'gcal.sync', key, events: [] });
+        calRec.clear = calRec.clear.filter((k) => k !== key);
+        delete calRec.sent[key]; delete calRec.at[key]; delete calRec.gsent[key]; delete calRec.gat[key]; saveCal();
       }
+      calRec.clear = calRec.clear.filter((k) => !live.has(k));
       for (const [key, t] of live) {
         const ics = tripIcs(t, calEvents(t), true), sig = icsSig(ics);
         if (calRec.sent[key] !== sig) {
           await call({ op: 'cal.put', key, ics });
           calRec.sent[key] = sig; calRec.at[key] = Date.now(); saveCal();
+        }
+        if (t.cal.google && google && calRec.gsent[key] !== sig + '|' + t.name) {
+          const d = await call({ op: 'gcal.sync', key, name: t.name, tz: tzOf(t), events: googleEvents(t) });
+          if (d && d.gone) { // removed in Google by hand: stop writing to it
+            t.cal = Object.assign({}, t.cal, { google: false }); save(t);
+            delete calRec.gsent[key]; delete calRec.gat[key];
+          } else { calRec.gsent[key] = sig + '|' + t.name; calRec.gat[key] = Date.now(); }
+          saveCal();
         }
       }
       calRec.err = ''; saveCal();
@@ -2177,6 +2192,7 @@
   function calForget(trip, spare) {
     if (!trip.cal || !trip.cal.key) return;
     if (!calRec.clear.includes(trip.cal.key)) calRec.clear.push(trip.cal.key);
+    if (!spare && trip.cal.google && !calRec.drop.includes(trip.cal.key)) calRec.drop.push(trip.cal.key);
     if (spare && trip.cal.on) calRec.spare = [{ key: trip.cal.key, name: trip.name, at: Date.now() }].concat(calRec.spare.filter((x) => x.key !== trip.cal.key)).slice(0, 5);
     saveCal();
   }
@@ -2184,6 +2200,20 @@
   function calSpares() {
     const used = new Set(trips.map((t) => t.cal && t.cal.key).filter(Boolean));
     return calRec.spare.filter((x) => Date.now() - x.at < 60 * 86400000 && !used.has(x.key));
+  }
+  // The trip's stops for Google Calendar. An event's id is made from its stop, so a stop stays one event however it moves.
+  const googleId = (t) => Array.from(new TextEncoder().encode(t), (b) => b.toString(16).padStart(2, '0')).join('');
+  function googleEvents(trip) {
+    const c = calOf(trip), tz = tzOf(trip);
+    return calEvents(trip).map((e) => ({
+      id: googleId(String(e.s.id) + '.' + trip.id),
+      summary: e.s.name,
+      location: evLocation(e.s),
+      description: evDetails(trip, e, c.notes),
+      start: new Date(wallMs(e.date, e.start, tz)).toISOString(),
+      end: new Date(wallMs(e.date, e.end, tz)).toISOString(),
+      alarm: c.alarm,
+    }));
   }
   function saveIcs(name, ics) {
     const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
@@ -2392,22 +2422,37 @@
     $('cal-tz-note').hidden = !!trip.tz || tzOf(trip) !== phoneTz();
     const sub = $('cal-sub'); sub.textContent = '';
     if (c.on && c.key) {
-      const u = feedUrl(trip), sent = calRec.at[c.key];
-      sub.append(mk('p', 'fine cal-state ' + (calRec.err ? 'error' : 'ok'), calRec.err ? 'Could not update the calendar just now: ' + calRec.err + ' It will try again.' : sent ? 'Subscribed. Last sent ' + ago(new Date(sent).toISOString()) + '; calendars pick up changes within a few hours (Google can take up to a day).' : 'Subscribed. Sending the calendar\u2026'));
+      const u = feedUrl(trip), sent = calRec.at[c.key], gsent = calRec.gat[c.key], inGoogle = c.google && canGoogle();
+      sub.append(mk('p', 'fine cal-state ' + (calRec.err ? 'error' : 'ok'), calRec.err ? 'Could not update the calendar just now: ' + calRec.err + ' It will try again.'
+        : inGoogle ? (gsent ? 'In Google Calendar as \u201c' + trip.name + '\u201d. Last updated ' + ago(new Date(gsent).toISOString()) + '.' : 'Putting it in Google Calendar\u2026')
+          : sent ? 'Subscribed. Last sent ' + ago(new Date(sent).toISOString()) + '; calendars pick up changes within a few hours (Google can take up to a day).' : 'Subscribed. Sending the calendar\u2026'));
+      if (inGoogle) sub.append(mk('p', 'fine', 'Changes show in Google Calendar within a minute.'));
+      else if (canGoogle()) {
+        const pg = mk('button', 'primary wide', 'Put it in Google Calendar'); pg.type = 'button';
+        pg.addEventListener('click', () => { trip.cal = Object.assign({}, c, { google: true }); save(trip); drawCal(); calPush(); });
+        sub.append(pg, mk('p', 'fine', 'Changes then show in Google within a minute.'));
+      }
       const a = mk('a', 'opt'); a.href = webcal(u); a.append(mk('span', '', 'Add to Apple Calendar'), mk('small', '', 'iPhone, iPad or Mac'));
       const g = mk('a', 'opt'); g.href = 'https://calendar.google.com/calendar/r?cid=' + encodeURIComponent(webcal(u)); g.target = '_blank'; g.rel = 'noopener';
       g.append(mk('span', '', 'Add to Google Calendar'), mk('small', '', 'Android, or any phone signed in to Google'));
       const cp = mk('button', 'opt'); cp.type = 'button'; cp.append(mk('span', '', 'Copy the calendar link'), mk('small', '', 'For Outlook or another calendar: add a calendar \u201cfrom the internet\u201d'));
       cp.addEventListener('click', async () => { try { await navigator.clipboard.writeText(u); showToast('Link copied.'); } catch (e) { window.prompt('Copy this link:', u); } });
-      sub.append(a, g, cp, mk('p', 'fine', 'Anyone with this link can see the trip\u2019s stops and times.'));
+      sub.append(a);
+      if (!canGoogle()) sub.append(g); // with the direct way, a subscribed copy in Google would show every stop twice
+      sub.append(cp, mk('p', 'fine', 'Anyone with this link can see the trip\u2019s stops and times.'));
       const nl = mk('button', 'ghost wide', 'Make a new link'); nl.type = 'button';
       nl.addEventListener('click', () => { if (!confirm('Calendars added with the old link will empty out, and need the new link added again. Go ahead?')) return; calForget(trip); trip.cal = Object.assign({}, c, { key: calKey() }); save(trip); drawCal(); calPush(); });
       const off = mk('button', 'ghost wide danger-text', 'Stop the calendar'); off.type = 'button';
-      off.addEventListener('click', () => { calForget(trip); trip.cal = Object.assign({}, c, { on: false, key: '' }); save(trip); showToast('Calendar stopped. Subscribed calendars will empty out.'); drawCal(); calPush(); });
+      off.addEventListener('click', () => { calForget(trip); trip.cal = Object.assign({}, c, { on: false, key: '', google: false }); save(trip); showToast(c.google ? 'Calendar stopped. It leaves Google Calendar.' : 'Calendar stopped. Subscribed calendars will empty out.'); drawCal(); calPush(); });
       sub.append(nl, off);
     } else if (canCal()) {
-      sub.append(mk('p', 'fine', 'Subscribe once. Your calendar then updates itself.'));
-      const b = mk('button', 'primary wide', 'Subscribe in your calendar'); b.type = 'button';
+      const google = canGoogle();
+      if (google) {
+        const pg = mk('button', 'primary wide', 'Put it in Google Calendar'); pg.type = 'button';
+        pg.addEventListener('click', () => { trip.tz = tzOf(trip); trip.cal = Object.assign({}, c, { on: true, key: calKey(), google: true }); save(trip); drawCal(); calPush(); });
+        sub.append(mk('p', 'fine', 'Tap once. Google Calendar then follows every change.'), pg);
+      } else sub.append(mk('p', 'fine', 'Subscribe once. Your calendar then updates itself.'));
+      const b = mk('button', google ? 'ghost wide' : 'primary wide', google ? 'Subscribe in another calendar' : 'Subscribe in your calendar'); b.type = 'button';
       b.addEventListener('click', () => { trip.tz = tzOf(trip); trip.cal = Object.assign({}, c, { on: true, key: calKey() }); save(trip); drawCal(); calPush(); });
       // A deleted trip's calendar is still in Google or Apple: this trip can fill it, with nothing to add again.
       calSpares().forEach((x) => {
@@ -2415,7 +2460,7 @@
         o.append(mk('span', '', 'Use the calendar of “' + x.name + '”'), mk('small', '', 'A deleted trip. Your calendar app then shows this trip instead.'));
         o.addEventListener('click', () => {
           calRec.spare = calRec.spare.filter((y) => y.key !== x.key); saveCal();
-          trip.tz = tzOf(trip); trip.cal = Object.assign({}, c, { on: true, key: x.key }); save(trip);
+          trip.tz = tzOf(trip); trip.cal = Object.assign({}, c, { on: true, key: x.key, google: canGoogle() }); save(trip);
           showToast('This trip now fills that calendar.'); drawCal(); calPush();
         });
         sub.append(o);

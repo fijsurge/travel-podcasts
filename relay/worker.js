@@ -22,6 +22,9 @@
 //   GITHUB_TOKEN  fine-grained GitHub token for this one repository, permission "Issues: Read and write" only
 //   FAMILY_CODE   any phrase you choose; the app sends it with every request so strangers cannot use the relay
 //   TRIPS_TOKEN   (optional) fine-grained token for the private trips repository only: Contents and Issues, Read and write
+//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN  (optional) let the relay write trips straight into
+//                 Google Calendar (ops "gcal.sync" and "gcal.drop"). The key's only scope is calendar.app.created, so it
+//                 can only touch calendars this relay made itself. See relay/README.md.
 const REPO = 'fijsurge/travel-podcasts';
 const SITE = 'https://fijsurge.github.io';
 const LABEL = 'episode-request';
@@ -327,6 +330,163 @@ async function calFeed(env, key) {
   });
 }
 
+/* ---------- Google Calendar: each trip gets a calendar of its own in the family's Google account ----------
+ * The app sends the stops as events; the relay makes the calendar the first time (remembered in
+ * calendars/<key>.google.json in the private repository), then adds, changes and removes events so the calendar
+ * matches. Google shows the change at once, with no subscription link and no waiting for Google to re-read a feed.
+ * Each event's id comes from its stop, and carries a signature, so only what changed is sent. Events someone adds to
+ * the calendar by hand are left alone. All the writes go in Google's batch request (50 to a request). */
+const G_API = 'https://www.googleapis.com/calendar/v3';
+const gReady = (env) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.GOOGLE_REFRESH_TOKEN && env.TRIPS_TOKEN);
+const gErr = (message, status) => Object.assign(new Error(message), { status: status || 502 });
+let gTok = null; // the access token, kept while this Worker instance lives
+async function gToken(env) {
+  if (gTok && gTok.until > Date.now() + 60000) return gTok.token;
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, refresh_token: env.GOOGLE_REFRESH_TOKEN, grant_type: 'refresh_token' }).toString(),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) {
+    throw gErr(j.error === 'invalid_grant' ? 'Google no longer accepts the relay\u2019s key. Make a new GOOGLE_REFRESH_TOKEN (see relay/README.md).' : 'Google refused the relay\u2019s key (' + r.status + ').');
+  }
+  gTok = { token: j.access_token, until: Date.now() + (j.expires_in || 3600) * 1000 };
+  return gTok.token;
+}
+async function gFetch(env, url, init) {
+  const token = await gToken(env);
+  const headers = Object.assign({ 'Authorization': 'Bearer ' + token }, init && init.json ? { 'Content-Type': 'application/json' } : {}, (init && init.headers) || {});
+  return fetch(url.startsWith('https:') ? url : G_API + url, { method: (init && init.method) || 'GET', headers, body: init && init.json ? JSON.stringify(init.json) : init && init.body });
+}
+const gMapPath = (key) => '/repos/' + TRIPS_REPO + '/contents/calendars/' + key + '.google.json';
+async function gMapGet(env, key) {
+  const r = await gh(env, gMapPath(key) + '?ref=main', null, env.TRIPS_TOKEN);
+  if (r.status === 404) return { map: null };
+  if (!r.ok) throw gErr('GitHub answered ' + r.status + '.');
+  const f = await r.json();
+  try { return { map: JSON.parse(fromB64(f.content)), sha: f.sha }; } catch (e) { return { map: null, sha: f.sha }; }
+}
+async function gMapPut(env, key, map, sha) {
+  const body = { message: 'Google calendar for a trip', content: toB64(JSON.stringify(map)), branch: 'main' };
+  if (sha) body.sha = sha;
+  return gh(env, gMapPath(key), { method: 'PUT', body: JSON.stringify(body) }, env.TRIPS_TOKEN);
+}
+async function gMapDrop(env, key, sha) {
+  if (sha) await gh(env, gMapPath(key), { method: 'DELETE', body: JSON.stringify({ message: 'Google calendar removed', sha, branch: 'main' }) }, env.TRIPS_TOKEN);
+}
+function gHash(t) {
+  let h = 5381;
+  for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0;
+  return h.toString(36) + '.' + t.length;
+}
+const gWhen = (t) => { const ms = Date.parse(String(t || '')); return isNaN(ms) ? null : new Date(ms).toISOString(); };
+// One event from the app, checked and turned into what Google takes.
+function gEvent(e, tz) {
+  if (!e || typeof e !== 'object' || !/^[a-v0-9]{5,1000}$/.test(String(e.id || ''))) return null;
+  const start = gWhen(e.start), end = gWhen(e.end);
+  if (!start || !end) return null;
+  const alarm = [10, 30, 60].includes(e.alarm) ? e.alarm : 0;
+  const body = {
+    id: String(e.id),
+    summary: String(e.summary || 'Stop').slice(0, 300),
+    location: String(e.location || '').slice(0, 500),
+    description: String(e.description || '').slice(0, 6000),
+    start: { dateTime: start, timeZone: tz },
+    end: { dateTime: end < start ? start : end, timeZone: tz },
+    reminders: alarm ? { useDefault: false, overrides: [{ method: 'popup', minutes: alarm }] } : { useDefault: false },
+    status: 'confirmed',
+  };
+  body.extendedProperties = { private: { pp: '1', sig: gHash(JSON.stringify(body)) } };
+  return body;
+}
+// Sends writes in Google batch requests; answers how many did not go through.
+async function gBatch(env, calls) {
+  let failed = 0;
+  for (let i = 0; i < calls.length; i += 50) {
+    const part = calls.slice(i, i + 50), b = 'pp_batch_' + Date.now().toString(36) + '_' + i;
+    const body = part.map(([method, path, json], k) => '--' + b + '\r\nContent-Type: application/http\r\nContent-ID: <c' + k + '>\r\n\r\n'
+      + method + ' /calendar/v3' + path + ' HTTP/1.1\r\n'
+      + (json ? 'Content-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(json) + '\r\n' : '\r\n')).join('') + '--' + b + '--\r\n';
+    const r = await gFetch(env, 'https://www.googleapis.com/batch/calendar/v3', { method: 'POST', headers: { 'Content-Type': 'multipart/mixed; boundary=' + b }, body });
+    if (!r.ok) { failed += part.length; continue; }
+    const codes = Array.from((await r.text()).matchAll(/^HTTP\/1\.1 (\d{3})/gm), (m) => +m[1]);
+    failed += part.length - codes.filter((c) => c < 300 || c === 404 || c === 410).length; // 404/410: already gone
+  }
+  return failed;
+}
+async function gcalSync(env, data) {
+  if (!gReady(env)) return reply({ ok: false, error: 'Google Calendar is not set up on this relay.' }, 501);
+  const key = String(data.key || '');
+  if (!CAL_KEY.test(key)) return reply({ ok: false, error: 'That is not a calendar key.' }, 400);
+  if (!Array.isArray(data.events) || data.events.length > 400) return reply({ ok: false, error: 'That is not a list of stops.' }, 400);
+  let tz = String(data.tz || 'UTC');
+  try { new Intl.DateTimeFormat('en', { timeZone: tz }); } catch (e) { tz = 'UTC'; }
+  const name = String(data.name || 'Trip').replace(/[\r\n]+/g, ' ').slice(0, 100);
+  const evs = data.events.map((e) => gEvent(e, tz)).filter(Boolean);
+  try {
+    let { map, sha } = await gMapGet(env, key);
+    if (!map || !map.id) {
+      if (!evs.length) return reply({ ok: true, none: true }, 200); // nothing in Google to empty
+      const made = await gFetch(env, '/calendars', { method: 'POST', json: { summary: name, timeZone: tz, description: 'From The P&P Travels. The app keeps this calendar up to date, so changes made here are replaced.' } });
+      if (!made.ok) throw gErr('Google would not make the calendar (' + made.status + ').');
+      const cal = await made.json();
+      const put = await gMapPut(env, key, { id: cal.id, name }, sha);
+      if (put.ok) { map = { id: cal.id, name }; sha = ((await put.json()).content || {}).sha; } else {
+        // The other phone made one at the same moment: keep theirs.
+        await gFetch(env, '/calendars/' + encodeURIComponent(cal.id), { method: 'DELETE' });
+        ({ map, sha } = await gMapGet(env, key));
+        if (!map || !map.id) throw gErr('The calendar changed while saving; it will try again.');
+      }
+    } else if (data.name && map.name !== name) {
+      const r = await gFetch(env, '/calendars/' + encodeURIComponent(map.id), { method: 'PATCH', json: { summary: name, timeZone: tz } });
+      if (r.status === 404 || r.status === 410) { await gMapDrop(env, key, sha); return reply({ ok: true, gone: true }, 200); }
+      if (r.ok) { map.name = name; const put = await gMapPut(env, key, map, sha); if (put.ok) sha = ((await put.json()).content || {}).sha; }
+    }
+    const base = '/calendars/' + encodeURIComponent(map.id) + '/events';
+    const have = new Map();
+    let page = '';
+    do {
+      const r = await gFetch(env, base + '?showDeleted=true&maxResults=2500' + (page ? '&pageToken=' + encodeURIComponent(page) : ''));
+      if (r.status === 404 || r.status === 410) { await gMapDrop(env, key, sha); return reply({ ok: true, gone: true }, 200); } // removed in Google
+      if (!r.ok) throw gErr('Google would not list the calendar (' + r.status + ').');
+      const j = await r.json();
+      (j.items || []).forEach((x) => have.set(x.id, x));
+      page = j.nextPageToken || '';
+    } while (page);
+    const calls = [];
+    evs.forEach((e) => {
+      const cur = have.get(e.id);
+      have.delete(e.id);
+      if (!cur) calls.push(['POST', base, e]);
+      else if (cur.status === 'cancelled' || ((cur.extendedProperties || {}).private || {}).sig !== e.extendedProperties.private.sig) calls.push(['PUT', base + '/' + e.id, e]);
+    });
+    have.forEach((x) => { if (x.status !== 'cancelled' && ((x.extendedProperties || {}).private || {}).pp === '1') calls.push(['DELETE', base + '/' + x.id]); });
+    const failed = await gBatch(env, calls);
+    if (failed) return reply({ ok: false, error: 'Google did not take ' + failed + ' of ' + calls.length + ' changes. It will try again.' }, 502);
+    return reply({ ok: true, changed: calls.length }, 200);
+  } catch (e) {
+    return reply({ ok: false, error: e.message || 'Google Calendar did not answer.' }, e.status || 502);
+  }
+}
+// "Stop the calendar": the trip's Google calendar is removed.
+async function gcalDrop(env, data) {
+  if (!gReady(env)) return reply({ ok: false, error: 'Google Calendar is not set up on this relay.' }, 501);
+  const key = String(data.key || '');
+  if (!CAL_KEY.test(key)) return reply({ ok: false, error: 'That is not a calendar key.' }, 400);
+  try {
+    const { map, sha } = await gMapGet(env, key);
+    if (map && map.id) {
+      const r = await gFetch(env, '/calendars/' + encodeURIComponent(map.id), { method: 'DELETE' });
+      if (!r.ok && r.status !== 404 && r.status !== 410) throw gErr('Google would not remove the calendar (' + r.status + ').');
+    }
+    await gMapDrop(env, key, sha);
+    return reply({ ok: true }, 200);
+  } catch (e) {
+    return reply({ ok: false, error: e.message || 'Google Calendar did not answer.' }, e.status || 502);
+  }
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return reply(null, 204);
@@ -345,7 +505,7 @@ export default {
     try { raw = await req.text(); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
     if (raw.startsWith('TPUPLOAD ')) return upload(env, raw);
     try { data = JSON.parse(raw); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
-    if (data && data.ping) return reply({ ok: true, message: 'Connected.', feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, slides: !!env.TRIPS_TOKEN, calendar: !!env.TRIPS_TOKEN, maps: true }, 200);
+    if (data && data.ping) return reply({ ok: true, message: 'Connected.', feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, slides: !!env.TRIPS_TOKEN, calendar: !!env.TRIPS_TOKEN, google: gReady(env), maps: true }, 200);
     if (data && data.op === 'maps.resolve') {
       const url = await resolveMaps(data.url);
       return url ? reply({ ok: true, url }, 200) : reply({ ok: false, error: 'Could not open that Google Maps link.' }, 400);
@@ -353,6 +513,8 @@ export default {
     if (data && typeof data.op === 'string' && data.op.startsWith('trips.')) return trips(env, data);
     if (data && typeof data.op === 'string' && data.op.startsWith('ask.')) return asks(env, data);
     if (data && data.op === 'cal.put') return calPut(env, data);
+    if (data && data.op === 'gcal.sync') return gcalSync(env, data);
+    if (data && data.op === 'gcal.drop') return gcalDrop(env, data);
 
     const feedback = !!(data && data.kind === 'feedback');
     const itinerary = !!(data && data.kind === 'itinerary');
