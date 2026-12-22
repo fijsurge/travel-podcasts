@@ -760,12 +760,16 @@
   </form>
 </dialog>
 
-<!-- How a visited place was: any number of faces (trips.js, openRate) -->
+<!-- How a visited place was: any emojis (trips.js, openRate) -->
 <dialog id="dlg-rate">
   <form method="dialog" class="sheet">
     <h2 id="rate-title"></h2>
-    <p class="fine">Tap all that fit.</p>
-    <div id="rate-faces" role="group" aria-labelledby="rate-title"></div>
+    <div id="rate-picked" role="group" aria-label="Your rating"></div>
+    <p class="fine" id="rate-hint" role="status"></p>
+    <div id="rate-quick" role="group" aria-label="Emojis to add"></div>
+    <label class="field">Any other emoji
+      <input id="rate-any" type="text" placeholder="Use your emoji keyboard" autocomplete="off" data-mic="off">
+    </label>
     <button class="primary wide" value="close">Done</button>
   </form>
 </dialog>

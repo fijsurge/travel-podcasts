@@ -187,8 +187,8 @@ Write a one-line `summary`, such as "Storybook ready: 9 days, a Vibe Meter for e
 - `check`: when you have checked a place is open (see "Checking places"), `status` `open`, `closed` or `unsure`,
   `hours` on the trip's dates, and a short `note`. **Check every place when you build a new trip** and leave out or
   replace any that has closed for good, saying so in `summary`.
-- `rate`: the family's own emoji rating of a place they visited. Read it to learn what they like; never set or change it
-  (the app ignores it in ops).
+- `rate`: the family's own emoji rating of a place they visited. The meanings are theirs: don't guess at them,
+  and never set or change it (the app ignores it in ops).
 - Keep the itinerary's own order and choices. Where it offers "X or Y", make one stop "X or Y" and say so in its notes.
   Don't invent stops the itinerary doesn't have, unless asked to fill gaps.
 

@@ -40,15 +40,13 @@
     const at = num(c.at) || Date.parse(c.at) || Date.now();
     return { status: c.status, at, hours: String(c.hours || '').slice(0, 160), note: String(c.note || '').slice(0, 240) };
   }
-  // Ratings: how a place was, as any number of these faces (stop.rate). A face taken off this list disappears from
-  // the trips that use it, so only add to it.
-  const FACES = [
-    ['😍', 'Loved it'], ['😀', 'Happy'], ['🙂', 'Good'], ['😐', 'Okay'], ['🙁', 'Not good'], ['😡', 'Awful'],
-    ['🍾', 'Special'], ['🤩', 'Wow'], ['😋', 'Tasty'], ['😂', 'Funny'], ['😌', 'Relaxing'], ['📸', 'Great photos'],
-    ['🔁', 'Go again'], ['💸', 'Costly'], ['👥', 'Crowded'], ['⏳', 'Long wait'], ['😴', 'Boring'], ['👎', 'Skip next time'],
-  ];
-  const normRate = (r) => (Array.isArray(r) ? FACES.map((f) => f[0]).filter((e) => r.includes(e)) : []);
-  const rateWords = (r) => FACES.filter((f) => r.includes(f[0])).map((f) => f[1].toLowerCase()).join(', ');
+  // Ratings: any emojis, in the order picked, repeats allowed (stop.rate). The app gives them no meaning of its own.
+  const EMOJI = /\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]?[\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]?)*/gu;
+  const RATE_MAX = 30;
+  const emojisIn = (v) => String(v).match(EMOJI) || [];
+  const normRate = (r) => (Array.isArray(r) ? r.flatMap(emojisIn).slice(0, RATE_MAX) : []);
+  // Shown first in the sheet, after the ones already used on trips. Only a shortcut: the keyboard has the rest.
+  const QUICK = ['😀', '😍', '🤩', '😋', '😂', '😌', '😐', '🙁', '😴', '😡', '🤯', '🥳', '🍾', '🥂', '🍷', '🍺', '☕', '🍕', '🍰', '⭐', '❤️', '🔥', '👍', '👎', '🎉', '📸', '🎨', '🎵', '🌅', '🌊', '🌧️', '💸'];
   const goodUrl = (u) => (/^https?:\/\/[^\s"<>]+$/i.test(String(u || '').trim()) ? String(u).trim().slice(0, 500) : '');
   function normStop(s) {
     s = s || {};
@@ -403,9 +401,10 @@
         item = f.s;
         new Set([...Object.keys(ls), ...Object.keys(bs.s)]).forEach((key) => {
           if (asText(ls[key]) === asText(bs.s[key])) return;
-          if (key === 'rate') { // both phones can rate a place: keep the faces each one added
-            const was = bs.s.rate || [], mine = ls.rate || [];
-            item.rate = (item.rate || []).filter((e) => mine.includes(e) || !was.includes(e)).concat(mine.filter((e) => !was.includes(e)));
+          if (key === 'rate' && asText(item.rate) !== asText(bs.s.rate)) { // both phones changed it: keep what each one added
+            if (asText(item.rate) === asText(ls.rate)) return;
+            const less = (a, b) => { const left = (b || []).slice(); return (a || []).filter((e) => { const i = left.indexOf(e); if (i >= 0) left.splice(i, 1); return i < 0; }); };
+            item.rate = less(item.rate, less(bs.s.rate, ls.rate)).concat(less(ls.rate, bs.s.rate));
             return;
           }
           if (ls[key] === undefined) delete item[key]; else item[key] = clone(ls[key]);
@@ -1371,7 +1370,7 @@
     const when = s.time ? clock(hm(s.time)) : start != null ? 'about ' + clock(start) : s.part ? 'in the ' + PARTS[s.part].toLowerCase() : '';
     out.push((when ? when[0].toUpperCase() + when.slice(1) + ': ' : '') + s.name + '.');
     if (s.status === 'done') out.push('Visited.'); else if (s.status === 'skipped') out.push('Skipped.');
-    if (s.rate) out.push('Rated: ' + rateWords(s.rate) + '.');
+    if (s.rate) out.push('Rated: ' + s.rate.join(' ') + '.');
     out.push(KINDS[s.kind].label + ', ' + spokenDur(durOf(s)) + '.' + (s.fixed ? ' A fixed booking.' : ''));
     const leg = prev && legInfo(prev, s, travelMin(prev, s));
     if (leg && !leg.quiet) out.push('From ' + prev.name + ': ' + leg.text.replace(/ min walk\b/g, ' minute walk').replace(/ min\b/g, ' minutes').replace(/\. That is far on foot: tap to choose a bus or taxi/, ', which is far on foot') + '.');
@@ -1565,36 +1564,53 @@
     commit(trip, label, () => { s.status = status; s.at = status === 'todo' ? null : Date.now(); });
   }
 
-  /* ---------- rating a place: tap as many faces as fit; saved in one go when the sheet closes ---------- */
+  /* ---------- rating a place: any emojis; saved in one go when the sheet closes ---------- */
   function facesEl(s) {
     if (!s.rate) return null;
     const p = mk('span', 'faces', s.rate.join(' '));
-    p.setAttribute('role', 'img'); p.setAttribute('aria-label', 'Rated: ' + rateWords(s.rate));
+    p.setAttribute('role', 'img'); p.setAttribute('aria-label', 'Rated: ' + s.rate.join(' '));
     return p;
   }
   let rating = null; // { trip, s, picked }
   function openRate(trip, s) {
-    rating = { trip, s, picked: new Set(s.rate || []) };
+    rating = { trip, s, picked: (s.rate || []).slice() };
     $('rate-title').textContent = 'Rate ' + s.name;
-    const box = $('rate-faces'); box.textContent = '';
-    FACES.forEach(([face, word]) => {
-      const b = btn('rate-btn', '', () => {
-        const { picked } = rating;
-        if (!picked.delete(face)) picked.add(face);
-        b.setAttribute('aria-pressed', String(picked.has(face)));
-      });
-      b.dataset.icon = 'none'; // the face is the icon
-      b.setAttribute('aria-pressed', String(rating.picked.has(face)));
-      const e = mk('span', 'rate-face', face); e.setAttribute('aria-hidden', 'true');
-      b.append(e, mk('span', '', word));
-      box.append(b);
-    });
+    $('rate-any').value = '';
+    const used = new Map(); // the ones your trips use most come first
+    trips.forEach((t) => t.days.forEach((d) => d.stops.forEach((x) => (x.rate || []).forEach((e) => used.set(e, (used.get(e) || 0) + 1)))));
+    const mine = [...used.keys()].sort((a, b) => used.get(b) - used.get(a)).slice(0, 24);
+    const box = $('rate-quick'); box.textContent = '';
+    [...new Set([...mine, ...QUICK])].forEach((e) => box.append(faceBtn(e, 'Add ' + e, () => addFaces([e]))));
+    drawPicked();
     $('dlg-rate').showModal();
+  }
+  function faceBtn(e, label, fn) {
+    const b = btn('rate-btn', e, fn, label);
+    b.dataset.icon = 'none'; // the emoji is the icon
+    return b;
+  }
+  function addFaces(list) {
+    if (rating.picked.length + list.length > RATE_MAX) showToast('That is the most one place can hold.');
+    rating.picked = rating.picked.concat(list).slice(0, RATE_MAX);
+    drawPicked();
+  }
+  function drawPicked() {
+    const box = $('rate-picked'); box.textContent = '';
+    rating.picked.forEach((e, i) => box.append(faceBtn(e, 'Remove ' + e, () => {
+      rating.picked.splice(i, 1); drawPicked();
+      const next = box.children[Math.min(i, rating.picked.length - 1)]; if (next) next.focus();
+    })));
+    $('rate-hint').textContent = rating.picked.length ? 'Tap one here to remove it.' : 'Tap emojis below to add them.';
+  }
+  // Emojis from the phone's own keyboard go straight into the rating.
+  function typedFaces() {
+    const list = emojisIn($('rate-any').value);
+    if (list.length && rating) { $('rate-any').value = ''; addFaces(list); }
   }
   function saveRate() {
     if (!rating) return;
     const { trip, s, picked } = rating; rating = null;
-    const rate = normRate([...picked]);
+    const rate = normRate(picked);
     if (asText(rate) === asText(s.rate || [])) return;
     commit(trip, rate.length ? 'Rating saved.' : 'Rating removed.', () => { if (rate.length) s.rate = rate; else delete s.rate; });
   }
@@ -1652,7 +1668,7 @@
     $('sact-title').textContent = s.name;
     const box = $('sact-opts'); box.textContent = '';
     const opt = (text, sub, fn) => { const b = mk('button', 'opt'); b.type = 'button'; b.append(mk('span', '', text)); if (sub) b.append(mk('small', '', sub)); b.addEventListener('click', () => { $('dlg-sact').close(); fn(); }); box.append(b); };
-    if (s.status === 'done' || s.rate) opt('Rate it', s.rate ? 'Rated: ' + rateWords(s.rate) : '', () => openRate(trip, s));
+    if (s.status === 'done' || s.rate) opt('Rate it', s.rate ? 'Rated: ' + s.rate.join(' ') : '', () => openRate(trip, s));
     if (s.status !== 'done') opt('Mark as visited', '', () => setStatus(trip, s, 'done'));
     if (s.status !== 'todo') opt('Put back on the list', '', () => setStatus(trip, s, 'todo'));
     if (s.status !== 'skipped') opt('Skip it', 'You can fit it back in later', () => setStatus(trip, s, 'skipped'));
@@ -2596,6 +2612,8 @@
     $('sf-part').addEventListener('change', () => { if ($('sf-part').value) $('sf-time').value = ''; });
     $('sf-kind').addEventListener('change', () => { if (!sf.stop) fillDurs(KINDS[$('sf-kind').value].dur); if ($('sf-kind').value === 'booking') $('sf-fixed').checked = true; });
     $('dlg-rate').addEventListener('close', saveRate);
+    $('rate-any').addEventListener('input', typedFaces);
+    $('rate-any').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('rate-any').blur(); } });
     $('dlg-stop').addEventListener('close', () => dropMap('edit'));
     $('sg-apply').addEventListener('click', applySuggestions);
     $('sg-from').addEventListener('change', () => { if (sg && sg.rerun && $('sg-from').value) drawSuggestions(sg.rerun()); });
