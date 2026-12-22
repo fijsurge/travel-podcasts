@@ -35,6 +35,7 @@
     [/check places|checking places/i, 'badge-check'],
     [/^slides|make slides|storybook/i, 'book-open'], [/open notebooklm/i, 'globe'],
     [/running behind|rework|min late/i, 'alarm-clock'], [/fit it back in|better time/i, 'clock'],
+    [/^rate\b/i, 'smile'],
     [/mark as visited|^visited/i, 'check'], [/put back on the list|bring back|^undo/i, 'undo-2'], [/^skip/i, 'skip-forward'],
     [/clear all check-offs/i, 'rotate-ccw'], [/missing map pins|search for all of them/i, 'map-pin'],
     [/directions/i, 'navigation'], [/walk, bus or taxi/i, 'bus'], [/start the walk/i, 'footprints'],
