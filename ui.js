@@ -35,6 +35,7 @@
     [/check places|checking places/i, 'badge-check'],
     [/^slides|make slides|storybook/i, 'book-open'], [/open notebooklm/i, 'globe'],
     [/running behind|rework|min late/i, 'alarm-clock'], [/fit it back in|better time/i, 'clock'],
+    [/^rate\b/i, 'smile'],
     [/mark as visited|^visited/i, 'check'], [/put back on the list|bring back|^undo/i, 'undo-2'], [/^skip/i, 'skip-forward'],
     [/clear all check-offs/i, 'rotate-ccw'], [/missing map pins|search for all of them/i, 'map-pin'],
     [/directions/i, 'navigation'], [/walk, bus or taxi/i, 'bus'], [/start the walk/i, 'footprints'],
@@ -218,15 +219,15 @@
     const w = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT, {
       acceptNode(n) {
         const el = n.parentElement;
-        if (!n.nodeValue.trim() || !el || el.closest('select, option, textarea, script, style, .say-btn, .mic-btn, [hidden]')) return NodeFilter.FILTER_REJECT;
+        if (!n.nodeValue.trim() || !el || el.closest('select, option, textarea, script, style, .say-btn, .mic-btn, .rate-face, [hidden]')) return NodeFilter.FILTER_REJECT;
         const b = el.closest('button');
-        if (b && !b.classList.contains('opt')) return NodeFilter.FILTER_REJECT;
+        if (b && !b.matches('.opt, .rate-btn')) return NodeFilter.FILTER_REJECT;
         return el.getClientRects().length ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
       },
     });
     let last = null;
     for (let n = w.nextNode(); n; n = w.nextNode()) {
-      const block = n.parentElement.closest('p, li, h2, h3, label, .opt span, .opt small, div') || n.parentElement;
+      const block = n.parentElement.closest('p, li, h2, h3, label, .opt span, .opt small, .rate-btn, div') || n.parentElement;
       const t = n.nodeValue.replace(/\s+/g, ' ').trim();
       if (block === last) out[out.length - 1] += ' ' + t; else out.push(t);
       last = block;

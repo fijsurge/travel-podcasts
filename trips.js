@@ -40,10 +40,19 @@
     const at = num(c.at) || Date.parse(c.at) || Date.now();
     return { status: c.status, at, hours: String(c.hours || '').slice(0, 160), note: String(c.note || '').slice(0, 240) };
   }
+  // Ratings: how a place was, as any number of these faces (stop.rate). A face taken off this list disappears from
+  // the trips that use it, so only add to it.
+  const FACES = [
+    ['😍', 'Loved it'], ['😀', 'Happy'], ['🙂', 'Good'], ['😐', 'Okay'], ['🙁', 'Not good'], ['😡', 'Awful'],
+    ['🍾', 'Special'], ['🤩', 'Wow'], ['😋', 'Tasty'], ['😂', 'Funny'], ['😌', 'Relaxing'], ['📸', 'Great photos'],
+    ['🔁', 'Go again'], ['💸', 'Costly'], ['👥', 'Crowded'], ['⏳', 'Long wait'], ['😴', 'Boring'], ['👎', 'Skip next time'],
+  ];
+  const normRate = (r) => (Array.isArray(r) ? FACES.map((f) => f[0]).filter((e) => r.includes(e)) : []);
+  const rateWords = (r) => FACES.filter((f) => r.includes(f[0])).map((f) => f[1].toLowerCase()).join(', ');
   const goodUrl = (u) => (/^https?:\/\/[^\s"<>]+$/i.test(String(u || '').trim()) ? String(u).trim().slice(0, 500) : '');
   function normStop(s) {
     s = s || {};
-    const lat = num(s.lat), lon = num(s.lon);
+    const lat = num(s.lat), lon = num(s.lon), rate = normRate(s.rate);
     return {
       id: String(s.id || uid('s')),
       name: String(s.name || 'Untitled stop').slice(0, 80),
@@ -63,6 +72,7 @@
       go: normGo(s.go),
       check: normCheck(s.check),
       ...(s.cal === 'in' || s.cal === 'out' ? { cal: s.cal } : {}), // in or out of the trip calendar, whatever its rule says
+      ...(rate.length ? { rate } : {}),
     };
   }
   // The trip's calendar: which stops go in, an alert before each, and (once subscribed) the feed's secret key.
@@ -294,7 +304,7 @@
       }
       if (op.type === 'add') {
         const day = trip.days[op.toDay]; if (!day) return;
-        const st = normStop(Object.assign({}, op.stop, { id: uid('s'), status: 'todo', at: null }));
+        const st = normStop(Object.assign({}, op.stop, { id: uid('s'), status: 'todo', at: null, rate: null }));
         const j = op.beforeId ? day.stops.findIndex((x) => x.id === op.beforeId) : -1;
         if (j >= 0) day.stops.splice(j, 0, st); else day.stops.push(st);
         return;
@@ -302,8 +312,10 @@
       const f = findStop(trip, op.stopId); if (!f) return;
       if (op.type === 'remove') { trip.days[f.d].stops.splice(f.i, 1); return; }
       if (op.type === 'edit') {
-        const keep = { id: f.s.id, status: f.s.status, at: f.s.at };
-        Object.assign(f.s, normStop(Object.assign({}, editBase(f.s, op.set), op.set || {}, keep)));
+        const from = editBase(f.s, op.set);
+        const keep = { id: f.s.id, status: f.s.status, at: f.s.at, rate: from.rate }; // only people rate places
+        delete f.s.rate;
+        Object.assign(f.s, normStop(Object.assign({}, from, op.set || {}, keep)));
         return;
       }
       if (op.type === 'retime') f.s.time = op.to;
@@ -391,6 +403,11 @@
         item = f.s;
         new Set([...Object.keys(ls), ...Object.keys(bs.s)]).forEach((key) => {
           if (asText(ls[key]) === asText(bs.s[key])) return;
+          if (key === 'rate') { // both phones can rate a place: keep the faces each one added
+            const was = bs.s.rate || [], mine = ls.rate || [];
+            item.rate = (item.rate || []).filter((e) => mine.includes(e) || !was.includes(e)).concat(mine.filter((e) => !was.includes(e)));
+            return;
+          }
           if (ls[key] === undefined) delete item[key]; else item[key] = clone(ls[key]);
         });
       }
@@ -1238,11 +1255,11 @@
   }
   // A stop's own website; failing that, a web search for it, so there is always a way to read about a place.
   const lookable = (s) => s.kind !== 'travel' && s.name && s.name.trim().length > 2 && !/\b(tbd|tbc|somewhere|free time|rest)\b/i.test(s.name);
-  // A stop as an edit starts from: when the edit names a different place, the old place's link, booking note and
-  // check do not carry over.
+  // A stop as an edit starts from: when the edit names a different place, the old place's link, booking note,
+  // check and rating do not carry over.
   function editBase(s, set) {
     const b = Object.assign({}, s);
-    if (set && set.name && plain(set.name) !== plain(s.name)) { b.url = ''; b.book = ''; b.check = null; }
+    if (set && set.name && plain(set.name) !== plain(s.name)) { b.url = ''; b.book = ''; b.check = null; b.rate = null; }
     return b;
   }
   function linkEl(s, cls) {
@@ -1354,6 +1371,7 @@
     const when = s.time ? clock(hm(s.time)) : start != null ? 'about ' + clock(start) : s.part ? 'in the ' + PARTS[s.part].toLowerCase() : '';
     out.push((when ? when[0].toUpperCase() + when.slice(1) + ': ' : '') + s.name + '.');
     if (s.status === 'done') out.push('Visited.'); else if (s.status === 'skipped') out.push('Skipped.');
+    if (s.rate) out.push('Rated: ' + rateWords(s.rate) + '.');
     out.push(KINDS[s.kind].label + ', ' + spokenDur(durOf(s)) + '.' + (s.fixed ? ' A fixed booking.' : ''));
     const leg = prev && legInfo(prev, s, travelMin(prev, s));
     if (leg && !leg.quiet) out.push('From ' + prev.name + ': ' + leg.text.replace(/ min walk\b/g, ' minute walk').replace(/ min\b/g, ' minutes').replace(/\. That is far on foot: tap to choose a bus or taxi/, ', which is far on foot') + '.');
@@ -1418,6 +1436,7 @@
         main.append(mk('span', 'st-name', s.name));
         if (!hasLoc(s) && lookable(s)) main.append(mk('span', 'pn bad nopin', 'No map pin'));
         main.append(mk('small', '', (s.status === 'done' ? 'Visited · ' : s.status === 'skipped' ? 'Skipped · ' : '') + stopMeta(s) + (listenFor(trip, s) ? ' · Episode' : '') + placeNotes(s).map((n) => ' · ' + n.text).join('')));
+        const fc = facesEl(s); if (fc) main.append(fc);
         if (s.check && s.check.status === 'closed') li.classList.add('closed');
         main.addEventListener('click', () => openStopForm(trip, di, s));
         const mv = mk('div', 'st-move');
@@ -1504,9 +1523,11 @@
       const pn = notesEl(s, true); if (pn) mid.append(pn);
       if (s.check && s.check.status === 'closed') li.classList.add('closed');
       if (s.notes) mid.append(mk('small', 'tr-notes', s.notes));
+      const fc = facesEl(s); if (fc) mid.append(fc);
       const lis = listenFor(trip, s), link = linkEl(s);
       {
         const row = mk('div', 'tr-acts');
+        if (s.status === 'done' && s.kind !== 'travel') row.append(btn('btn-sm' + (s.rate ? ' ghost' : ''), 'Rate it', () => openRate(trip, s), 'Rate ' + s.name));
         row.append(T.speakBtn(() => stopWords(trip, s, r ? r.start : null, prevStop), 'Read ' + s.name + ' aloud'));
         if (link) row.append(link);
         if (s.status === 'skipped' && !s.fixed) row.append(btn('btn-sm', 'Fit it back in', () => openFit(trip, di, s)));
@@ -1542,6 +1563,40 @@
   function setStatus(trip, s, status) {
     const label = status === 'done' ? s.name + ' visited.' : status === 'skipped' ? s.name + ' skipped.' : s.name + ' back on the list.';
     commit(trip, label, () => { s.status = status; s.at = status === 'todo' ? null : Date.now(); });
+  }
+
+  /* ---------- rating a place: tap as many faces as fit; saved in one go when the sheet closes ---------- */
+  function facesEl(s) {
+    if (!s.rate) return null;
+    const p = mk('span', 'faces', s.rate.join(' '));
+    p.setAttribute('role', 'img'); p.setAttribute('aria-label', 'Rated: ' + rateWords(s.rate));
+    return p;
+  }
+  let rating = null; // { trip, s, picked }
+  function openRate(trip, s) {
+    rating = { trip, s, picked: new Set(s.rate || []) };
+    $('rate-title').textContent = 'Rate ' + s.name;
+    const box = $('rate-faces'); box.textContent = '';
+    FACES.forEach(([face, word]) => {
+      const b = btn('rate-btn', '', () => {
+        const { picked } = rating;
+        if (!picked.delete(face)) picked.add(face);
+        b.setAttribute('aria-pressed', String(picked.has(face)));
+      });
+      b.dataset.icon = 'none'; // the face is the icon
+      b.setAttribute('aria-pressed', String(rating.picked.has(face)));
+      const e = mk('span', 'rate-face', face); e.setAttribute('aria-hidden', 'true');
+      b.append(e, mk('span', '', word));
+      box.append(b);
+    });
+    $('dlg-rate').showModal();
+  }
+  function saveRate() {
+    if (!rating) return;
+    const { trip, s, picked } = rating; rating = null;
+    const rate = normRate([...picked]);
+    if (asText(rate) === asText(s.rate || [])) return;
+    commit(trip, rate.length ? 'Rating saved.' : 'Rating removed.', () => { if (rate.length) s.rate = rate; else delete s.rate; });
   }
 
   /* ---------- the suggestion card (the same shape Claude's suggestions will use) ---------- */
@@ -1597,6 +1652,7 @@
     $('sact-title').textContent = s.name;
     const box = $('sact-opts'); box.textContent = '';
     const opt = (text, sub, fn) => { const b = mk('button', 'opt'); b.type = 'button'; b.append(mk('span', '', text)); if (sub) b.append(mk('small', '', sub)); b.addEventListener('click', () => { $('dlg-sact').close(); fn(); }); box.append(b); };
+    if (s.status === 'done' || s.rate) opt('Rate it', s.rate ? 'Rated: ' + rateWords(s.rate) : '', () => openRate(trip, s));
     if (s.status !== 'done') opt('Mark as visited', '', () => setStatus(trip, s, 'done'));
     if (s.status !== 'todo') opt('Put back on the list', '', () => setStatus(trip, s, 'todo'));
     if (s.status !== 'skipped') opt('Skip it', 'You can fit it back in later', () => setStatus(trip, s, 'skipped'));
@@ -2539,6 +2595,7 @@
     $('sf-time').addEventListener('input', () => { if ($('sf-time').value) $('sf-part').value = ''; });
     $('sf-part').addEventListener('change', () => { if ($('sf-part').value) $('sf-time').value = ''; });
     $('sf-kind').addEventListener('change', () => { if (!sf.stop) fillDurs(KINDS[$('sf-kind').value].dur); if ($('sf-kind').value === 'booking') $('sf-fixed').checked = true; });
+    $('dlg-rate').addEventListener('close', saveRate);
     $('dlg-stop').addEventListener('close', () => dropMap('edit'));
     $('sg-apply').addEventListener('click', applySuggestions);
     $('sg-from').addEventListener('change', () => { if (sg && sg.rerun && $('sg-from').value) drawSuggestions(sg.rerun()); });

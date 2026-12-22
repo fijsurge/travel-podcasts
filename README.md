@@ -26,6 +26,8 @@ setup for a long drive.
 The **Trips** tab holds trips: days, each a list of stops (sights, meals, bookings, travel). A stop can have a clock
 time or just "morning/afternoon/evening", a length, a map pin, and a **Fixed** mark for bookings that can't move.
 - **Day view:** tick stops off as you go, or skip one. Works offline.
+- **Rate it:** on a visited stop, tap as many faces as fit (😀 🍾 😋). They show on the day and the trip page. When
+  both phones rate a place, the faces from both are kept.
 - **Running behind?** The app suggests new times for the rest of the day, keeps fixed bookings, and moves what no longer
   fits to the next day. **Fit it back in** finds the best spot for a skipped stop. Nothing changes until you tap Apply.
 - Every change shows an **Undo** button. With the request relay set up (and its `TRIPS_TOKEN`, see relay/README.md),
