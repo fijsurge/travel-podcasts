@@ -1,16 +1,17 @@
 # Request relay (optional, free)
 
 This lets the **Create** tab send a request straight to Claude instead of copying text into a chat.
-The app posts the request to a small Cloudflare Worker, which files it as a GitHub issue labelled `episode-request`.
+The app posts the request to a small Cloudflare Worker, which files it as a GitHub issue
+labelled `episode-request` in the **private** repository `fijsurge/travel-podcasts-trips`. Trips are kept there too.
 Nothing here costs money: Cloudflare Workers' free plan allows 100,000 requests a day, and no card is needed.
 
 ## One-time setup (about 15 minutes)
 
-### 1. A GitHub key that can only file issues
+### 1. A GitHub key for the private repository
 1. GitHub > your profile picture > **Settings** > **Developer settings** > **Personal access tokens** > **Fine-grained tokens** > **Generate new token**.
 2. Name: `travel-podcasts relay`. Expiration: the longest offered.
-3. Repository access: **Only select repositories** > `fijsurge/travel-podcasts`.
-4. Permissions > Repository permissions > **Issues: Read and write**. Leave everything else as it is.
+3. Repository access: **Only select repositories** > `fijsurge/travel-podcasts-trips`, and nothing else.
+4. Permissions > Repository permissions > **Contents: Read and write** and **Issues: Read and write**. Leave everything else as it is.
 5. Generate, and copy the token (starts with `github_pat_`). You see it only once.
 
 ### 2. The Worker
@@ -18,16 +19,33 @@ Nothing here costs money: Cloudflare Workers' free plan allows 100,000 requests 
 2. **Workers & Pages** > **Create** > **Create Worker**. Name it `travel-podcasts-relay` > **Deploy**.
 3. **Edit code**. Delete what is there, paste in all of `relay/worker.js`, then **Deploy**.
 4. Back on the Worker page: **Settings** > **Variables and Secrets** > **Add**, type **Secret**:
-   - `GITHUB_TOKEN` = the token from step 1
+   - `TRIPS_TOKEN` = the token from step 1
    - `FAMILY_CODE` = any phrase you like (at least 12 characters). Everyone who may send requests needs it.
 5. Deploy again if Cloudflare asks. Copy the Worker address, like `https://travel-podcasts-relay.yourname.workers.dev`.
 
 ### 3. The app
 On each phone: **Settings** > **Request relay**. Paste the address and the family code, then tap **Test**.
-It should say *Connected*. The Create tab then shows **Send to Claude**.
+It should say *Connected. The GitHub key works too.* The Create tab then shows **Send to Claude**.
+
+## When the GitHub key stops working
+The app says *The GitHub key has stopped working (401)*. The key has usually expired.
+1. GitHub > **Settings** > **Developer settings** > **Fine-grained tokens** > the relay's token > **Regenerate token**.
+2. Cloudflare > the Worker > **Settings** > **Variables and Secrets** > replace `TRIPS_TOKEN` > **Deploy**.
+3. The app > **Settings** > **Request relay** > **Save and test**.
+
+This one key runs requests, reports, trips and calendars, so they all stop together. Put its expiry date in a calendar.
+
+## Moving from the older relay (two keys)
+The older relay filed requests in the public repository with a second key, `GITHUB_TOKEN`.
+1. First update the scheduled Claude task, so it reads requests in the private repository (`tools/EPISODE_REQUESTS.md`).
+   Otherwise new requests wait there unread.
+2. Update the Worker code (see "Updating the Worker"), then tap **Save and test** in the app.
+3. Delete the `GITHUB_TOKEN` secret in Cloudflare, and that token on GitHub.
+
+Requests sent before the move stay in the public repository, where anyone can read them.
 
 ## How requests get answered
-A scheduled Claude task reads the open `episode-request` issues, writes each episode in the house style
+A scheduled Claude task reads the open `episode-request` issues (see `tools/EPISODE_REQUESTS.md`), writes each episode in the house style
 (`tools/STYLE.md`), pushes it to `main`, and closes the issue with a comment. The audio is then built by the usual workflow.
 The Create tab lists your recent requests and whether they are done.
 
@@ -51,16 +69,13 @@ with the new file, and **Deploy**. Secrets stay as they are. This is optional: w
 ## Sharing trips between phones
 The **Trips** tab keeps each trip as `trips/<id>.json` in the **private** repository `fijsurge/travel-podcasts-trips`,
 through this Worker, so both phones see the same trip and every change is in that repository's history.
-1. Make a second fine-grained token: **Only select repositories** > `travel-podcasts-trips`; Repository permissions
-   **Contents: Read and write** and **Issues: Read and write**; nothing else.
-2. Add it to the Worker as a **Secret** named `TRIPS_TOKEN`, then update the Worker code (below).
-3. On each phone the Trips page then says *Shared between your phones*. Without the secret, trips stay on each phone.
+It uses the same key, `TRIPS_TOKEN`. On each phone the Trips page says *Shared between your phones*.
 
 Each phone remembers the version it last synced. When both phones changed a trip, the app merges the two stop by stop
 (where both changed the same detail of the same stop, the phone that syncs second wins), and a stop deleted on either phone stays deleted.
 
 ## Safety
-- The key can only create and read issues in this one repository.
+- The key only reaches the private repository. It cannot change the app or its episodes.
 - Requests without the family code are refused. The Worker also refuses other websites and stops at 15 waiting requests (and 15 waiting reports).
 - To shut it off, delete the Worker in Cloudflare or revoke the GitHub token.
 

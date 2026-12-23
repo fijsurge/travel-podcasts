@@ -1,5 +1,7 @@
 // Travel Podcasts relay: a Cloudflare Worker (free plan) that turns a request from the app into a GitHub issue.
 // Claude reads the open issues labelled "episode-request", writes each episode, and closes the issue when it is published.
+// Problem reports are issues labelled "episode-feedback". Both go to the PRIVATE repository (never the public one), and
+// the app reads the list of requests back through op "requests.list". See tools/EPISODE_REQUESTS.md.
 // An imported itinerary (kind: "itinerary") is the same "episode-request" issue, just with a Google Doc's plain-text
 // export fetched and embedded server-side when a doc link is given -- the only URL this Worker will ever fetch for
 // someone else's content, and only from docs.google.com.
@@ -19,13 +21,12 @@
 // "Make a new link" in the app empties the old file. GET only ever serves files under calendars/.
 //
 // Secrets on the Worker (Settings > Variables and Secrets):
-//   GITHUB_TOKEN  fine-grained GitHub token for this one repository, permission "Issues: Read and write" only
 //   FAMILY_CODE   any phrase you choose; the app sends it with every request so strangers cannot use the relay
-//   TRIPS_TOKEN   (optional) fine-grained token for the private trips repository only: Contents and Issues, Read and write
+//   TRIPS_TOKEN   fine-grained GitHub token for the private trips repository only: Contents and Issues, Read and write.
+//                 The only GitHub key: requests, reports, trips and calendars all use it.
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN  (optional) let the relay write trips straight into
 //                 Google Calendar (ops "gcal.sync" and "gcal.drop"). The key's only scope is calendar.app.created, so it
 //                 can only touch calendars this relay made itself. See relay/README.md.
-const REPO = 'fijsurge/travel-podcasts';
 const SITE = 'https://fijsurge.github.io';
 const LABEL = 'episode-request';
 const FEEDBACK_LABEL = 'episode-feedback';
@@ -110,15 +111,22 @@ function same(a, b) {
   return diff === 0;
 }
 
-async function gh(env, path, init, token) {
+async function gh(env, path, init) {
   return fetch('https://api.github.com' + path, Object.assign({}, init, {
     headers: Object.assign({
-      'Authorization': 'Bearer ' + (token || env.GITHUB_TOKEN),
+      'Authorization': 'Bearer ' + env.TRIPS_TOKEN,
       'Accept': 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': 'travel-podcasts-relay',
     }, init && init.body ? { 'Content-Type': 'application/json' } : {}),
   }));
+}
+
+// Why GitHub turned the key down, in words the app can show as they are.
+function keyProblem(status) {
+  if (status === 401) return 'The GitHub key has stopped working (401). It may have expired. Make a new one.';
+  if (status === 403 || status === 404) return 'The GitHub key cannot open the private repository (' + status + ').';
+  return 'GitHub has a problem (' + status + '). Try again later.';
 }
 
 /* ---------- trips: JSON files in the private repository ---------- */
@@ -136,7 +144,7 @@ function fromB64(b64) {
 }
 const tripPath = (id) => '/repos/' + TRIPS_REPO + '/contents/trips/' + id + '.json';
 async function tripGet(env, id) {
-  const r = await gh(env, tripPath(id) + '?ref=main', null, env.TRIPS_TOKEN);
+  const r = await gh(env, tripPath(id) + '?ref=main');
   if (r.status === 404) return { missing: true };
   if (!r.ok) return { error: r.status };
   const f = await r.json();
@@ -150,13 +158,13 @@ async function trips(env, data) {
   if (data.op !== 'trips.list' && !TRIP_ID.test(id)) return reply({ ok: false, error: 'That is not a trip id.' }, 400);
 
   if (data.op === 'trips.list') {
-    const r = await gh(env, '/repos/' + TRIPS_REPO + '/contents/trips?ref=main', null, env.TRIPS_TOKEN);
+    const r = await gh(env, '/repos/' + TRIPS_REPO + '/contents/trips?ref=main');
     if (r.status === 404) { // no trips yet, or an empty repository -- but only if the repository itself is reachable
-      const repo = await gh(env, '/repos/' + TRIPS_REPO, null, env.TRIPS_TOKEN);
-      if (!repo.ok) return reply({ ok: false, error: 'The trips key cannot reach the private repository (' + repo.status + ').' }, 502);
+      const repo = await gh(env, '/repos/' + TRIPS_REPO);
+      if (!repo.ok) return reply({ ok: false, error: keyProblem(repo.status) }, 502);
       return reply({ ok: true, trips: [] }, 200);
     }
-    if (!r.ok) return reply({ ok: false, error: 'GitHub did not accept the trips key (' + r.status + ').' }, 502);
+    if (!r.ok) return reply({ ok: false, error: keyProblem(r.status) }, 502);
     const list = (await r.json()).filter((f) => f.type === 'file' && /\.json$/.test(f.name))
       .map((f) => ({ id: f.name.replace(/\.json$/, ''), sha: f.sha }));
     return reply({ ok: true, trips: list }, 200);
@@ -175,7 +183,7 @@ async function trips(env, data) {
     const name = String(trip.name || 'trip').replace(/[\r\n]+/g, ' ').slice(0, 60);
     const body = { message: 'Trip: ' + name + (data.device ? ' (' + String(data.device).slice(0, 30) + ')' : ''), content: toB64(text), branch: 'main' };
     if (data.sha) body.sha = String(data.sha);
-    const r = await gh(env, tripPath(id), { method: 'PUT', body: JSON.stringify(body) }, env.TRIPS_TOKEN);
+    const r = await gh(env, tripPath(id), { method: 'PUT', body: JSON.stringify(body) });
     if (r.ok) { const j = await r.json(); return reply({ ok: true, sha: j.content && j.content.sha }, 200); }
     if (r.status === 409 || r.status === 422) { // saved by someone else since: hand back the newer copy to merge
       const g = await tripGet(env, id);
@@ -188,7 +196,7 @@ async function trips(env, data) {
     const g = await tripGet(env, id);
     if (g.missing) return reply({ ok: true }, 200);
     if (!g.sha) return reply({ ok: false, error: 'GitHub answered ' + g.error + '.' }, 502);
-    const r = await gh(env, tripPath(id), { method: 'DELETE', body: JSON.stringify({ message: 'Delete trip ' + id, sha: g.sha, branch: 'main' }) }, env.TRIPS_TOKEN);
+    const r = await gh(env, tripPath(id), { method: 'DELETE', body: JSON.stringify({ message: 'Delete trip ' + id, sha: g.sha, branch: 'main' }) });
     return r.ok ? reply({ ok: true }, 200) : reply({ ok: false, error: 'GitHub refused to delete the trip (' + r.status + ').' }, 502);
   }
   return reply({ ok: false, error: 'Unknown trips request.' }, 400);
@@ -209,7 +217,7 @@ async function upload(env, raw) {
   if (!UPLOAD_TYPES.test(type)) return reply({ ok: false, error: 'Send a PDF, a Word or text document, or a photo.' }, 415);
   const safe = String(meta.name || 'document').normalize('NFKD').replace(/[^\w.\-]+/g, '-').replace(/^-+|-+$/g, '').slice(-60) || 'document';
   const path = 'inbox/' + new Date().toISOString().slice(0, 10) + '-' + Math.random().toString(36).slice(2, 8) + '-' + safe;
-  const r = await gh(env, filePath(path), { method: 'PUT', body: '{"message":' + JSON.stringify('Document for a trip request: ' + safe) + ',"branch":"main","content":"' + b64.replace(/[^A-Za-z0-9+/=]/g, '') + '"}' }, env.TRIPS_TOKEN);
+  const r = await gh(env, filePath(path), { method: 'PUT', body: '{"message":' + JSON.stringify('Document for a trip request: ' + safe) + ',"branch":"main","content":"' + b64.replace(/[^A-Za-z0-9+/=]/g, '') + '"}' });
   if (!r.ok) return reply({ ok: false, error: 'GitHub refused the document (' + r.status + ').' }, 502);
   return reply({ ok: true, path }, 200);
 }
@@ -217,10 +225,10 @@ async function asks(env, data) {
   if (!env.TRIPS_TOKEN) return reply({ ok: false, error: 'The relay has no TRIPS_TOKEN secret yet.' }, 501);
   if (data.op === 'ask.list') {
     const [iss, dir] = await Promise.all([
-      gh(env, '/repos/' + TRIPS_REPO + '/issues?labels=' + ASK_LABEL + '&state=open&per_page=30', null, env.TRIPS_TOKEN),
-      gh(env, filePath('suggestions') + '?ref=main', null, env.TRIPS_TOKEN),
+      gh(env, '/repos/' + TRIPS_REPO + '/issues?labels=' + ASK_LABEL + '&state=open&per_page=30'),
+      gh(env, filePath('suggestions') + '?ref=main'),
     ]);
-    if (!iss.ok) return reply({ ok: false, error: 'GitHub did not list the requests (' + iss.status + ').' }, 502);
+    if (!iss.ok) return reply({ ok: false, error: keyProblem(iss.status) }, 502);
     const pending = (await iss.json()).filter((i) => !i.pull_request).map((i) => {
       const m = String(i.body || '').match(/^Trip id: (\S+)/m);
       return { number: i.number, title: String(i.title).replace(/^Trip request:\s*/, ''), at: i.created_at, tripId: m ? m[1] : null };
@@ -231,7 +239,7 @@ async function asks(env, data) {
   const id = String(data.id || '');
   if (data.op === 'ask.get') {
     if (!/^\d{1,9}$/.test(id)) return reply({ ok: false, error: 'That is not a suggestion.' }, 400);
-    const r = await gh(env, filePath('suggestions/' + id + '.json') + '?ref=main', null, env.TRIPS_TOKEN);
+    const r = await gh(env, filePath('suggestions/' + id + '.json') + '?ref=main');
     if (r.status === 404) return reply({ ok: false, missing: true, error: 'That suggestion is gone.' }, 404);
     if (!r.ok) return reply({ ok: false, error: 'GitHub answered ' + r.status + '.' }, 502);
     const f = await r.json();
@@ -242,12 +250,12 @@ async function asks(env, data) {
   if (data.op === 'ask.done') { // approved, turned down or replaced: note it on the request (Claude learns from these), then clear the file
     if (!/^\d{1,9}$/.test(id)) return reply({ ok: false, error: 'That is not a suggestion.' }, 400);
     const note = String(data.note || '').replace(/\r/g, '').slice(0, 1500);
-    const r = await gh(env, filePath('suggestions/' + id + '.json') + '?ref=main', null, env.TRIPS_TOKEN);
+    const r = await gh(env, filePath('suggestions/' + id + '.json') + '?ref=main');
     if (r.ok) {
       const f = await r.json();
-      await gh(env, filePath('suggestions/' + id + '.json'), { method: 'DELETE', body: JSON.stringify({ message: 'Suggestion ' + id + ' answered', sha: f.sha, branch: 'main' }) }, env.TRIPS_TOKEN);
+      await gh(env, filePath('suggestions/' + id + '.json'), { method: 'DELETE', body: JSON.stringify({ message: 'Suggestion ' + id + ' answered', sha: f.sha, branch: 'main' }) });
     }
-    if (note) await gh(env, '/repos/' + TRIPS_REPO + '/issues/' + id + '/comments', { method: 'POST', body: JSON.stringify({ body: 'From the app: ' + note }) }, env.TRIPS_TOKEN);
+    if (note) await gh(env, '/repos/' + TRIPS_REPO + '/issues/' + id + '/comments', { method: 'POST', body: JSON.stringify({ body: 'From the app: ' + note }) });
     return reply({ ok: true }, 200);
   }
   if (data.op === 'ask.send') {
@@ -266,8 +274,8 @@ async function asks(env, data) {
       docText = doc.text;
     }
     if (!text && !file && !docText && kind !== 'episodes' && kind !== 'check' && kind !== 'slides') return reply({ ok: false, error: 'Paste some text, add a document, or give a Google Doc link.' }, 400);
-    const open = await gh(env, '/repos/' + TRIPS_REPO + '/issues?labels=' + ASK_LABEL + '&state=open&per_page=' + (MAX_ASKS_OPEN + 1), null, env.TRIPS_TOKEN);
-    if (!open.ok) return reply({ ok: false, error: 'The trips key cannot reach the private repository (' + open.status + ').' }, 502);
+    const open = await gh(env, '/repos/' + TRIPS_REPO + '/issues?labels=' + ASK_LABEL + '&state=open&per_page=' + (MAX_ASKS_OPEN + 1));
+    if (!open.ok) return reply({ ok: false, error: keyProblem(open.status) }, 502);
     if ((await open.json()).length >= MAX_ASKS_OPEN) return reply({ ok: false, error: 'There are already ' + MAX_ASKS_OPEN + ' requests waiting for Claude. Try again once some are answered.' }, 429);
     const one = (v, n) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, n);
     const lines = [
@@ -285,7 +293,7 @@ async function asks(env, data) {
       docText ? '\nGoogle Doc text (fetched by the relay):\n\n' + docText : null,
     ].filter((x) => x != null);
     const title = 'Trip request: ' + (one(data.title, 80) || (kind === 'new' ? 'a new trip' : 'a change'));
-    const made = await gh(env, '/repos/' + TRIPS_REPO + '/issues', { method: 'POST', body: JSON.stringify({ title, body: lines.join('\n'), labels: [ASK_LABEL] }) }, env.TRIPS_TOKEN);
+    const made = await gh(env, '/repos/' + TRIPS_REPO + '/issues', { method: 'POST', body: JSON.stringify({ title, body: lines.join('\n'), labels: [ASK_LABEL] }) });
     if (!made.ok) return reply({ ok: false, error: 'GitHub refused the request (' + made.status + '). The trips key needs Issues: Read and write.' }, 502);
     const issue = await made.json();
     return reply({ ok: true, number: issue.number }, 200);
@@ -302,7 +310,7 @@ async function calPut(env, data) {
   if (!/^BEGIN:VCALENDAR\r?\n/.test(ics) || !/END:VCALENDAR\s*$/.test(ics)) return reply({ ok: false, error: 'That is not a calendar.' }, 400);
   if (ics.length > MAX_TRIP) return reply({ ok: false, error: 'This calendar is too large.' }, 413);
   for (let tries = 0; tries < 2; tries++) {
-    const cur = await gh(env, calPath(key) + '?ref=main', null, env.TRIPS_TOKEN);
+    const cur = await gh(env, calPath(key) + '?ref=main');
     let sha;
     if (cur.ok) {
       const f = await cur.json();
@@ -311,7 +319,7 @@ async function calPut(env, data) {
     } else if (cur.status !== 404) return reply({ ok: false, error: 'GitHub answered ' + cur.status + '.' }, 502);
     const body = { message: 'Calendar for a trip', content: toB64(ics), branch: 'main' };
     if (sha) body.sha = sha;
-    const r = await gh(env, calPath(key), { method: 'PUT', body: JSON.stringify(body) }, env.TRIPS_TOKEN);
+    const r = await gh(env, calPath(key), { method: 'PUT', body: JSON.stringify(body) });
     if (r.ok) return reply({ ok: true }, 200);
     if (r.status !== 409 && r.status !== 422) return reply({ ok: false, error: 'GitHub refused the calendar (' + r.status + ').' }, 502);
   }
@@ -320,7 +328,7 @@ async function calPut(env, data) {
 async function calFeed(env, key) {
   const text = (body, status) => new Response(body, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
   if (!env.TRIPS_TOKEN) return text('Calendars are not set up on this relay.', 501);
-  const r = await gh(env, calPath(key) + '?ref=main', null, env.TRIPS_TOKEN);
+  const r = await gh(env, calPath(key) + '?ref=main');
   if (r.status === 404) return text('No such calendar.', 404);
   if (!r.ok) return text('Could not read the calendar just now.', 502);
   const f = await r.json();
@@ -361,7 +369,7 @@ async function gFetch(env, url, init) {
 }
 const gMapPath = (key) => '/repos/' + TRIPS_REPO + '/contents/calendars/' + key + '.google.json';
 async function gMapGet(env, key) {
-  const r = await gh(env, gMapPath(key) + '?ref=main', null, env.TRIPS_TOKEN);
+  const r = await gh(env, gMapPath(key) + '?ref=main');
   if (r.status === 404) return { map: null };
   if (!r.ok) throw gErr('GitHub answered ' + r.status + '.');
   const f = await r.json();
@@ -370,10 +378,10 @@ async function gMapGet(env, key) {
 async function gMapPut(env, key, map, sha) {
   const body = { message: 'Google calendar for a trip', content: toB64(JSON.stringify(map)), branch: 'main' };
   if (sha) body.sha = sha;
-  return gh(env, gMapPath(key), { method: 'PUT', body: JSON.stringify(body) }, env.TRIPS_TOKEN);
+  return gh(env, gMapPath(key), { method: 'PUT', body: JSON.stringify(body) });
 }
 async function gMapDrop(env, key, sha) {
-  if (sha) await gh(env, gMapPath(key), { method: 'DELETE', body: JSON.stringify({ message: 'Google calendar removed', sha, branch: 'main' }) }, env.TRIPS_TOKEN);
+  if (sha) await gh(env, gMapPath(key), { method: 'DELETE', body: JSON.stringify({ message: 'Google calendar removed', sha, branch: 'main' }) });
 }
 function gHash(t) {
   let h = 5381;
@@ -498,14 +506,19 @@ export default {
 
     const origin = req.headers.get('Origin');
     if (origin && origin !== SITE) return reply({ ok: false, error: 'This address only accepts requests from the Travel Podcasts app.' }, 403);
-    if (!env.GITHUB_TOKEN || !env.FAMILY_CODE) return reply({ ok: false, error: 'The relay is not finished: GITHUB_TOKEN and FAMILY_CODE must both be set as secrets.' }, 500);
+    if (!env.TRIPS_TOKEN || !env.FAMILY_CODE) return reply({ ok: false, error: 'The relay is not finished: TRIPS_TOKEN and FAMILY_CODE must both be set as secrets.' }, 500);
     if (!same(req.headers.get('X-Family-Code'), env.FAMILY_CODE)) return reply({ ok: false, error: 'The family code is wrong.' }, 401);
 
     let data, raw;
     try { raw = await req.text(); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
     if (raw.startsWith('TPUPLOAD ')) return upload(env, raw);
     try { data = JSON.parse(raw); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
-    if (data && data.ping) return reply({ ok: true, message: 'Connected.', feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, slides: !!env.TRIPS_TOKEN, calendar: !!env.TRIPS_TOKEN, google: gReady(env), maps: true }, 200);
+    // The Test button also asks for "test": try the GitHub key for real. Plain pings are frequent, so they skip it.
+    if (data && data.ping && data.test) {
+      const r = await gh(env, '/repos/' + TRIPS_REPO + '/issues?per_page=1');
+      if (!r.ok) return reply({ ok: false, error: keyProblem(r.status) }, 502);
+    }
+    if (data && data.ping) return reply({ ok: true, message: 'Connected.', keyTested: !!data.test, feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, slides: !!env.TRIPS_TOKEN, calendar: !!env.TRIPS_TOKEN, google: gReady(env), maps: true }, 200);
     if (data && data.op === 'maps.resolve') {
       const url = await resolveMaps(data.url);
       return url ? reply({ ok: true, url }, 200) : reply({ ok: false, error: 'Could not open that Google Maps link.' }, 400);
@@ -515,6 +528,12 @@ export default {
     if (data && data.op === 'cal.put') return calPut(env, data);
     if (data && data.op === 'gcal.sync') return gcalSync(env, data);
     if (data && data.op === 'gcal.drop') return gcalDrop(env, data);
+
+    if (data && data.op === 'requests.list') { // the newest episode requests, for the Create tab
+      const r = await gh(env, '/repos/' + TRIPS_REPO + '/issues?labels=' + LABEL + '&state=all&per_page=8');
+      if (!r.ok) return reply({ ok: false, error: keyProblem(r.status) }, 502);
+      return reply({ ok: true, items: (await r.json()).filter((i) => !i.pull_request).map((i) => ({ title: i.title, state: i.state })) }, 200);
+    }
 
     const feedback = !!(data && data.kind === 'feedback');
     const itinerary = !!(data && data.kind === 'itinerary');
@@ -530,16 +549,16 @@ export default {
     if (text.length < (feedback ? 10 : 20)) return reply({ ok: false, error: 'The request is too short.' }, 400);
     if (text.length > (itinerary ? MAX_ITINERARY_TEXT : MAX_TEXT)) return reply({ ok: false, error: 'The request is too long.' }, 413);
 
-    const open = await gh(env, '/repos/' + REPO + '/issues?labels=' + label + '&state=open&per_page=' + (MAX_OPEN + 1));
-    if (!open.ok) return reply({ ok: false, error: 'GitHub did not accept the relay key (' + open.status + ').' }, 502);
+    const open = await gh(env, '/repos/' + TRIPS_REPO + '/issues?labels=' + label + '&state=open&per_page=' + (MAX_OPEN + 1));
+    if (!open.ok) return reply({ ok: false, error: keyProblem(open.status) }, 502);
     if ((await open.json()).length >= MAX_OPEN) return reply({ ok: false, error: 'There are already ' + MAX_OPEN + (feedback ? ' reports' : ' requests') + ' waiting. Try again once some are done.' }, 429);
 
-    const made = await gh(env, '/repos/' + REPO + '/issues', {
+    const made = await gh(env, '/repos/' + TRIPS_REPO + '/issues', {
       method: 'POST',
       body: JSON.stringify({ title: (feedback ? 'Problem report: ' : 'Episode request: ') + title, body: text, labels: [label] }),
     });
-    if (!made.ok) return reply({ ok: false, error: 'GitHub refused the request (' + made.status + '). The key needs Issues: Read and write.' }, 502);
+    if (!made.ok) return reply({ ok: false, error: 'GitHub refused the request (' + made.status + '). TRIPS_TOKEN needs Issues: Read and write.' }, 502);
     const issue = await made.json();
-    return reply({ ok: true, number: issue.number, url: issue.html_url }, 200);
+    return reply({ ok: true, number: issue.number }, 200);
   },
 };
