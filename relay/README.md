@@ -63,7 +63,15 @@ URL on your behalf, and only ever from `docs.google.com` -- share the doc as "an
 One itinerary can turn into several episodes (the request asks Claude to split a day that is not walkable end to end,
 such as a ferry between towns, into one walking tour per walkable stretch).
 
-**Updating the Worker:** when `relay/worker.js` changes, open the Worker in Cloudflare, **Edit code**, replace everything
+**Updating the Worker from GitHub (no pasting; best on a phone):** connect it once, and every change to `main` then
+deploys by itself, using `relay/wrangler.toml`. Secrets stay as they are.
+1. Cloudflare > **Workers & Pages** > the Worker > **Settings** > **Builds** > **Connect**.
+2. Choose GitHub, allow only `fijsurge/travel-podcasts`, and pick it. Branch: `main`.
+3. Root directory: `relay`. Build command: empty. Deploy command: `npx wrangler deploy`.
+   Build watch paths, if offered: `relay/*`, so new episodes do not start a deploy.
+4. The Worker must be called `travel-podcasts-relay`, or the build stops with an error and nothing changes.
+
+**Updating the Worker by hand:** when `relay/worker.js` changes, open the Worker in Cloudflare, **Edit code**, replace everything
 with the new file, and **Deploy**. Secrets stay as they are. This is optional: with the older Worker, the app still sends reports (as requests titled "Problem report:") and the scheduled task handles them the same way.
 
 ## Sharing trips between phones
