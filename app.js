@@ -1829,21 +1829,30 @@
     $('cr-list-note').textContent = note || '';
     $('cr-recent').hidden = !items.length && !note;
   }
+  // Requests live in the private repository, so the relay lists them. A relay from before that (it answers 400 to
+  // "requests.list") still files them in the public one, where the app can read them itself.
+  async function fetchRequests() {
+    const r = await relayPost({ op: 'requests.list' });
+    if (r.ok) return r.data.items || [];
+    if (r.status !== 400) { const e = new Error('relay'); e.told = r.data && r.data.error; throw e; }
+    const headers = { 'Accept': 'application/vnd.github+json' };
+    if (ghToken()) headers.Authorization = 'Bearer ' + ghToken(); // a saved key lifts GitHub's low limit for anonymous visitors
+    const res = await fetch(GH_API + '/repos/' + GH_REPO + '/issues?labels=episode-request&state=all&per_page=8', { headers });
+    if (!res.ok) throw new Error(String(res.status));
+    return (await res.json()).filter((x) => !x.pull_request).map((x) => ({ title: x.title, state: x.state }));
+  }
   async function loadRequests() {
     const cached = store.get('tp.requests', null);
+    if (!relayReady()) { drawRequests((cached && cached.items) || [], ''); return; }
     try {
-      const headers = { 'Accept': 'application/vnd.github+json' };
-      if (ghToken()) headers.Authorization = 'Bearer ' + ghToken(); // a saved key lifts GitHub's low limit for anonymous visitors
-      const res = await fetch(GH_API + '/repos/' + GH_REPO + '/issues?labels=episode-request&state=all&per_page=8', { headers });
-      if (!res.ok) throw new Error(String(res.status));
-      const items = (await res.json()).filter((x) => !x.pull_request).map((x) => ({ title: x.title, state: x.state }));
+      const items = await fetchRequests();
       store.set('tp.requests', { at: Date.now(), items });
       drawRequests(items, '');
       if (view === 'home') renderLibrary();
     } catch (err) {
-      // GitHub only allows a few anonymous lookups an hour per network, and a ship's Wi-Fi shares one network
-      if (cached && cached.items) drawRequests(cached.items, 'Could not reach GitHub just now. This is the list from ' + new Date(cached.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '. Tap Check again later.');
-      else drawRequests([], 'Could not load your requests. Tap Check again in a few minutes.');
+      const why = err.told || 'Could not load your requests.';
+      if (cached && cached.items) drawRequests(cached.items, why + ' This list is from ' + clockText(new Date(cached.at)) + '.');
+      else drawRequests([], why + (err.told ? '' : ' Tap Check again in a few minutes.'));
     }
   }
 
@@ -3101,8 +3110,8 @@
       if (!relayReady()) { out.textContent = 'Enter both the address and the family code.'; return; }
       out.textContent = 'Testing\u2026';
       try {
-        const r = await relayPost({ ping: true });
-        out.textContent = r.ok ? 'Connected. The Create tab now has Send to Claude.' : ((r.data && r.data.error) || ('The relay answered ' + r.status + '.'));
+        const r = await relayPost({ ping: true, test: true });
+        out.textContent = r.ok ? (r.data.keyTested ? 'Connected. The GitHub key works too.' : 'Connected. Update the relay code to test the GitHub key.') : ((r.data && r.data.error) || ('The relay answered ' + r.status + '.'));
       } catch (err) { out.textContent = 'Could not reach that address. Check it for typing mistakes.'; }
       syncCreateForm();
     });

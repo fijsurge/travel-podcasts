@@ -8,7 +8,7 @@ CSS and JavaScript; works offline through `sw.js`.
 - `app.js`: episodes, player, library, Create tab, settings. Exposes `window.TP` to the other scripts.
 - `trips.js`: the Trips tab (planning, sync, Claude's suggestions, calendars).
 - `relay/worker.js`: the optional Cloudflare Worker (requests, trip sharing, calendar feeds). See relay/README.md.
-- `tools/`: episode build and audio scripts, `STYLE.md` (episode writing), `TRIP_REQUESTS.md`, `icons.py`.
+- `tools/`: episode build and audio scripts, `STYLE.md` (episode writing), `TRIP_REQUESTS.md`, `EPISODE_REQUESTS.md`, `icons.py`.
 
 When a shipped file is added or renamed, add it to `SHELL` in `sw.js`. Bump `CACHE` in `sw.js` with every change
 to a shipped file, so phones pick up the new version.
