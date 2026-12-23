@@ -1,0 +1,8 @@
+# Lets Cloudflare deploy the relay from GitHub, so nobody has to paste worker.js. See relay/README.md.
+# "name" must match the Worker's name in Cloudflare.
+name = "travel-podcasts-relay"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+# Keep variables that were set in the Cloudflare dashboard. (Secrets are always kept.)
+keep_vars = true
