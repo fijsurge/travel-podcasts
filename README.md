@@ -26,6 +26,8 @@ setup for a long drive.
 The **Trips** tab holds trips: days, each a list of stops (sights, meals, bookings, travel). A stop can have a clock
 time or just "morning/afternoon/evening", a length, a map pin, and a **Fixed** mark for bookings that can't move.
 - **Day view:** tick stops off as you go, or skip one. Works offline.
+- **Order:** a new stop goes where its time fits. With no time, a stop added today goes after the last one you visited.
+  Change it with **Place in the day** on the stop, or **Move it** in its options (⋯) on the day.
 - **Rate it:** on a visited stop, pick any emojis, as many as you like (😀 🍾 🍾). What they mean is up to you. They
   show on the day and the trip page. When both phones rate a place, the emojis from both are kept.
 - **Running behind?** The app suggests new times for the rest of the day, keeps fixed bookings, and moves what no longer
