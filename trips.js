@@ -182,6 +182,34 @@
       return row;
     });
   }
+  // Where a stop belongs in a day, from its time: an index into the day's other stops. A stop already in the day
+  // (at index was) stays put while its time still fits there. "Afternoon" goes after the day's other afternoon stops.
+  // With no time: straight after the last visited stop when the day is today (you are there now), otherwise last.
+  const PART_END = { morning: PART_START.afternoon, afternoon: PART_START.evening, evening: 24 * 60 };
+  function slotFor(trip, di, s, was) {
+    const rest = trip.days[di].stops.filter((x) => x.id !== s.id);
+    const late = (m) => (m < 180 ? m + 24 * 60 : m); // 12:30 AM ends the day, it does not start it
+    const starts = schedule(rest, null).map((r) => (r.s.time ? late(hm(r.s.time)) : r.start));
+    const want = s.time ? late(hm(s.time)) : s.part ? PART_END[s.part] - 1 : null;
+    if (was != null) {
+      const from = s.time ? want : s.part ? PART_START[s.part] : 0;
+      const set = (x) => (x.time ? late(hm(x.time)) : null);
+      if (want == null || rest.every((x, i) => set(x) == null || (i < was ? set(x) <= want : set(x) >= from))) return was;
+    }
+    if (want == null) {
+      if (dayDate(trip, di) !== todayISO()) return rest.length;
+      const k = rest.map((x) => x.status === 'done').lastIndexOf(true);
+      return k < 0 ? rest.length : k + 1;
+    }
+    const at = starts.findIndex((m) => m > want);
+    return at < 0 ? rest.length : at;
+  }
+  // Puts a stop in a day at an index into that day's other stops, taking it out of wherever it was.
+  function placeStop(trip, s, di, at) {
+    const f = findStop(trip, s.id);
+    if (f) trip.days[f.d].stops.splice(f.i, 1);
+    trip.days[di].stops.splice(at, 0, s);
+  }
   const todo = (day) => day.stops.filter((s) => s.status === 'todo');
   const lastDone = (day) => day.stops.filter((s) => s.status === 'done').pop() || null;
   // When the rest of a day starts: now, once a day under way is today; otherwise when the last finished stop ends
@@ -1305,7 +1333,9 @@
       if (time === (s.time || '') && part === (s.part || '')) return;
       commit(trip, text, () => {
         const f = findStop(trip, s.id); if (!f) return;
-        Object.assign(trip.days[f.d].stops[f.i], { time, part });
+        const x = trip.days[f.d].stops[f.i];
+        Object.assign(x, { time, part });
+        placeStop(trip, x, f.d, slotFor(trip, f.d, x, f.i));
       });
     };
     const strip = mk('div', 'time-edit');
@@ -1679,9 +1709,30 @@
     const a = mk('a', 'opt'); a.href = dirUrl(s); a.target = '_blank'; a.rel = 'noopener'; a.append(mk('span', '', 'Directions'), mk('small', '', 'Opens Google Maps, walking'));
     box.append(a);
     opt('Add to calendar', calStopSub(trip, s), () => openStopCal(trip, s));
+    if (trip.days[di].stops.length > 1) opt('Move it', 'Choose where it goes in the day', () => openMove(trip, di, s));
     opt('Edit details', '', () => openStopForm(trip, di, s));
     $('dlg-sact').showModal();
   }
+  // Every spot in the day, one tap each.
+  function openMove(trip, di, s) {
+    $('sact-title').textContent = 'Move ' + s.name;
+    const box = $('sact-opts'); box.textContent = '';
+    const now = trip.days[di].stops.findIndex((x) => x.id === s.id);
+    spots(trip, di, s).forEach((text, at) => {
+      const b = mk('button', 'opt'); b.type = 'button'; b.dataset.icon = at === now ? 'check' : at < now ? 'arrow-up' : 'arrow-down';
+      b.append(mk('span', '', text));
+      if (at === now) { b.append(mk('small', '', 'It is here now')); b.setAttribute('aria-current', 'true'); }
+      b.addEventListener('click', () => {
+        $('dlg-sact').close();
+        if (at !== now) commit(trip, 'Stop moved.', () => { const f = findStop(trip, s.id); if (f) placeStop(trip, trip.days[f.d].stops[f.i], di, at); });
+      });
+      box.append(b);
+    });
+    $('dlg-sact').showModal();
+    [$('dlg-sact'), $('dlg-sact').querySelector('.sheet')].forEach((el) => { el.scrollTop = 0; }); // the options were just scrolled
+  }
+  // The spots a stop can take in a day, in words; each one's index is the index into the day's other stops.
+  const spots = (trip, di, s) => ['First in the day'].concat(trip.days[di].stops.filter((x) => !s || x.id !== s.id).map((x) => 'After ' + x.name));
 
   /* ---------- trip form ---------- */
   let tfTrip = null, tfDaysTouched = false;
@@ -1823,7 +1874,7 @@
   }
 
   /* ---------- stop form ---------- */
-  let sf = null; // { trip, di, stop|null, lat, lon }
+  let sf = null; // { trip, di, stop|null, lat, lon, spot: the place in the day, once chosen by hand }
   function openStopForm(trip, di, s) {
     sf = { trip, di, stop: s, lat: s ? s.lat : null, lon: s ? s.lon : null };
     $('sf-title').textContent = s ? 'Edit stop' : 'Add a stop';
@@ -1834,6 +1885,7 @@
     $('sf-kind').value = s ? s.kind : 'sight';
     $('sf-time').value = s ? s.time : '';
     $('sf-part').value = s ? s.part : '';
+    fillSpots();
     fillDurs(s ? durOf(s) : KINDS.sight.dur);
     $('sf-fixed').checked = !!(s && s.fixed);
     $('sf-q').value = s ? s.where : '';
@@ -1848,6 +1900,16 @@
     $('dlg-stop').showModal();
     drawEditMap();
     if (!s) setTimeout(() => $('sf-name').focus(), 50);
+  }
+  // "Place in the day" follows the day and time until you choose a spot yourself.
+  function fillSpots() {
+    const { trip, stop } = sf, di = parseInt($('sf-day').value, 10), sel = $('sf-spot');
+    const f = stop && findStop(trip, stop.id), was = f && f.d === di ? f.i : null;
+    const time = $('sf-time').value, part = $('sf-part').value;
+    const same = was != null && time === (stop.time || '') && part === (stop.part || ''); // nothing changed: leave it be
+    sel.textContent = '';
+    spots(trip, di, stop).forEach((text, i) => { const o = mk('option', '', text); o.value = String(i); sel.append(o); });
+    sel.value = String(sf.spot != null ? sf.spot : same ? was : slotFor(trip, di, { id: stop ? stop.id : '', time, part }, was));
   }
   function fillDurs(v) {
     const sel = $('sf-dur'); sel.textContent = '';
@@ -2089,7 +2151,7 @@
     const name = $('sf-name').value.trim();
     if (!name) { $('sf-err').textContent = 'Give the stop a name.'; $('sf-err').hidden = false; $('sf-name').focus(); return; }
     const { trip, stop } = sf;
-    const di = parseInt($('sf-day').value, 10);
+    const di = parseInt($('sf-day').value, 10), at = parseInt($('sf-spot').value, 10);
     const fields = {
       name, kind: $('sf-kind').value, time: $('sf-time').value || '', part: $('sf-time').value ? '' : $('sf-part').value,
       dur: parseInt($('sf-dur').value, 10), fixed: $('sf-fixed').checked, lat: sf.lat, lon: sf.lon,
@@ -2100,10 +2162,9 @@
     if ($('sf-url').value.trim() && !goodUrl($('sf-url').value)) { $('sf-err').textContent = 'The link should start with https://'; $('sf-err').hidden = false; return; }
     $('dlg-stop').close();
     commit(trip, stop ? 'Stop saved.' : 'Stop added.', () => {
-      if (!stop) { trip.days[di].stops.push(normStop(fields)); return; }
+      if (!stop) { placeStop(trip, normStop(fields), di, at); return; }
       Object.assign(stop, normStop(Object.assign({}, stop, fields)));
-      const f = findStop(trip, stop.id);
-      if (f && f.d !== di) { trip.days[f.d].stops.splice(f.i, 1); trip.days[di].stops.push(stop); }
+      placeStop(trip, stop, di, at);
     });
   }
   function deleteStop() {
@@ -2608,8 +2669,10 @@
     $('sf-q-clear').addEventListener('click', () => { $('sf-q').value = ''; $('sf-results').textContent = ''; $('sf-q').focus(); });
     $('sf-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); findPlace(); } });
     $('sf-clear-loc').addEventListener('click', () => { sf.lat = null; sf.lon = null; syncWhere(); placePin(); });
-    $('sf-time').addEventListener('input', () => { if ($('sf-time').value) $('sf-part').value = ''; });
-    $('sf-part').addEventListener('change', () => { if ($('sf-part').value) $('sf-time').value = ''; });
+    $('sf-time').addEventListener('input', () => { if ($('sf-time').value) $('sf-part').value = ''; fillSpots(); });
+    $('sf-part').addEventListener('change', () => { if ($('sf-part').value) $('sf-time').value = ''; fillSpots(); });
+    $('sf-day').addEventListener('change', () => { sf.spot = null; fillSpots(); });
+    $('sf-spot').addEventListener('change', () => { sf.spot = parseInt($('sf-spot').value, 10); });
     $('sf-kind').addEventListener('change', () => { if (!sf.stop) fillDurs(KINDS[$('sf-kind').value].dur); if ($('sf-kind').value === 'booking') $('sf-fixed').checked = true; });
     $('dlg-rate').addEventListener('close', saveRate);
     $('rate-any').addEventListener('input', typedFaces);

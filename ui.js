@@ -59,7 +59,7 @@
     [/^route\b|route from/i, 'route'], [/google maps/i, 'map'],
     [/use my location/i, 'locate-fixed'], [/^allow/i, 'check'],
     [/chicago trip/i, 'flask-conical'], [/move .*earlier|move up/i, 'arrow-up'], [/move .*later|move down/i, 'arrow-down'],
-    [/^options for|more options/i, 'ellipsis'], [/remove from/i, 'x'],
+    [/^move it/i, 'list-ordered'], [/^options for|more options/i, 'ellipsis'], [/remove from/i, 'x'],
     // a leg between stops says how you get there
     [/by taxi/i, 'car-taxi-front'], [/by car/i, 'car'], [/by bike/i, 'bike'], [/by bus|tram or train/i, 'bus'], [/walk|next door/i, 'footprints'],
   ];
