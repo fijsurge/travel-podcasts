@@ -1084,14 +1084,30 @@
   }
 
   function route(h) {
-    let m = h.match(/^#\/trip\/([^/]+)\/day\/(\d+)$/);
-    if (m) { cur = { page: 'day', id: decodeURIComponent(m[1]), day: parseInt(m[2], 10) }; render(true); return true; }
+    let m = h.match(/^#\/trip\/([^/]+)\/day\/(\d+)(?:\?stop=(.+))?$/);
+    if (m) {
+      cur = { page: 'day', id: decodeURIComponent(m[1]), day: parseInt(m[2], 10) };
+      // From a search result: open the day the stop is on now, and show it.
+      const id = m[3] && decodeURIComponent(m[3]), trip = id && tripById(cur.id), at = trip && findStop(trip, id);
+      if (id) cur.found = true;
+      if (at) cur.day = at.d;
+      render(true);
+      if (at) showStop(id, false);
+      return true;
+    }
     m = h.match(/^#\/trip\/([^/]+)$/);
     if (m) { cur = { page: 'trip', id: decodeURIComponent(m[1]), day: 0 }; render(true); syncSoon(0); return true; }
     if (h === '#/trips') { cur = { page: 'list', id: null, day: 0 }; render(true); syncSoon(0); return true; }
     return false;
   }
+  function showStop(id, smooth) {
+    const el = $('stop-' + id);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
+    el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), smooth ? 1200 : 2500);
+  }
   function backHash() {
+    if (cur.page === 'day' && cur.found) return '#/search'; // back to the results
     if (cur.page === 'day') return '#/trip/' + encodeURIComponent(cur.id);
     return '#/trips';
   }
@@ -1125,6 +1141,7 @@
       const e = mk('div', 'empty'); e.append(mk('h2', '', 'No trips yet'), mk('p', '', 'Start one, or load the Chicago trip to try things out.'));
       box.append(e);
     }
+    if (sorted.length) box.append(findBtn('ghost wide find-place'));
     const ul = mk('ul', 'cards');
     sorted.forEach((t) => {
       const li = mk('li', 'card trip-card');
@@ -1424,6 +1441,7 @@
     const acts = mk('div', 'trip-acts');
     const ti = todayIndex(trip);
     acts.append(btn('btn-sm', ti >= 0 ? 'Today' : 'Day by day', () => { location.hash = '#/trip/' + encodeURIComponent(trip.id) + '/day/' + Math.max(ti, 0); }));
+    acts.append(findBtn('btn-sm ghost'));
     if (canAsk()) acts.append(btn('btn-sm ghost', 'Ask Claude', () => openAsk('change', trip)));
     if (canCheck()) {
       const waiting = checkWaiting(trip);
@@ -1577,7 +1595,7 @@
       eb.disabled = waiting;
       box.append(eb);
     }
-    drawDayMap(mapBox, day.stops, 'day', (s) => { const el = $('stop-' + s.id); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); } });
+    drawDayMap(mapBox, day.stops, 'day', (s) => showStop(s.id, true));
   }
 
   // The round button that marks a stop visited (tap again to undo), on both the trip page and the day view.
@@ -2087,6 +2105,74 @@
       return { p, score: hits / qw.length };
     }).filter((x) => x.score >= 0.6).sort((a, b) => b.score - a.score).slice(0, 4).map((x) => x.p);
   }
+
+  /* ---------- finding a stop on your trips (the Search tab, app.js) ----------
+   * Every word must match the start of a word in the stop's name, address, notes, kind ("meal") or trip name.
+   * When nothing does, names and addresses are matched loosely, so spelling never has to be right. */
+  const SMALL = /^(the|de|la|le|het|of|a|an|at|in|and|to)$/;
+  const wordsIn = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f'\u2018\u2019]/g, '').split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean);
+  const wordHit = (q, w) => w.startsWith(q) || ((q.length >= 4 || /[^\x00-\x7f]/.test(q)) && w.includes(q));
+  const wordNear = (q, w) => q.length >= 4 && w.length >= 3 && /^[a-z]+$/.test(q) && /^[a-z]+$/.test(w) && (wordClose(q, w) || (q.length >= 5 && w.length > q.length && wordClose(q, w.slice(0, q.length))));
+  function searchStops(q) {
+    const all = wordsIn(q).filter((w) => w.length > 1 || /[^a-z]/.test(w)), big = all.filter((w) => !SMALL.test(w));
+    const qw = big.length ? big : all;
+    if (!qw.length) return { qw, list: [] };
+    const today = todayISO(), rows = [];
+    // Trips under way or still to come first, soonest first; then past trips, latest first.
+    const past = (t) => dayDate(t, t.days.length - 1) < today;
+    trips.slice().sort((a, b) => past(a) - past(b) || (past(a) ? b.start.localeCompare(a.start) : a.start.localeCompare(b.start)))
+      .forEach((trip) => trip.days.forEach((d, di) => d.stops.forEach((s) => {
+        rows.push({ trip, di, s, name: wordsIn(s.name), where: wordsIn(s.where), rest: wordsIn(s.notes + ' ' + KINDS[s.kind].label + ' ' + trip.name) });
+      })));
+    const pickRows = (hit, more) => rows.map((r) => {
+      const inName = qw.every((w) => r.name.some((x) => hit(w, x)));
+      const words = r.name.concat(r.where, more ? r.rest : []);
+      return Object.assign(r, { rank: inName ? 0 : qw.every((w) => words.some((x) => hit(w, x))) ? 1 : 9 });
+    }).filter((r) => r.rank < 9).sort((a, b) => a.rank - b.rank);
+    let list = pickRows(wordHit, true);
+    if (!list.length) list = pickRows((a, b) => wordHit(a, b) || wordNear(a, b), false);
+    return { qw, list };
+  }
+  const FIND_MAX = 6;
+  function stopDate(r, opts) {
+    const iso = dayDate(r.trip, r.di);
+    return dayLabel(iso, Object.assign(opts, iso.slice(0, 4) === todayISO().slice(0, 4) ? {} : { year: 'numeric' }));
+  }
+  const stopWhen = (s) => (s.time ? clock(hm(s.time)) : s.part ? PARTS[s.part] : '');
+  function searchBox(q) {
+    const { qw, list } = searchStops(q);
+    if (!list.length) return null;
+    const box = mk('div', 'found-stops'), ul = mk('ul', 'found-list'), head = mk('div', 'say-row');
+    let shown = FIND_MAX;
+    head.append(mk('h2', 'view-h', 'On your trips'), T.speakBtn(() => list.slice(0, shown).map((r) => {
+      const when = stopWhen(r.s);
+      return r.s.name + '. ' + stopDate(r, { weekday: 'long', day: 'numeric', month: 'long' }) + (when ? ', ' + when : '') + '. ' + (r.s.status === 'done' ? 'Visited. ' : r.s.status === 'skipped' ? 'Skipped. ' : '') + r.trip.name + '.';
+    }).join(' '), 'Read the places aloud'));
+    const row = (r) => {
+      const s = r.s, li = mk('li', ''), b = btn('found-stop', '', () => { location.hash = '#/trip/' + encodeURIComponent(r.trip.id) + '/day/' + r.di + '?stop=' + encodeURIComponent(s.id); });
+      b.dataset.icon = 'none';
+      const name = mk('strong', ''); name.append(T.highlight(s.name, qw));
+      b.append(name, mk('span', '', [stopDate(r, { weekday: 'short', day: 'numeric', month: 'short' }), stopWhen(s), s.status === 'done' ? 'Visited' : s.status === 'skipped' ? 'Skipped' : ''].filter(Boolean).join(' \u00b7 ')), mk('small', '', r.trip.name));
+      // Found by its address or notes: show the words that matched.
+      if (r.rank) [s.where, s.notes].forEach((t) => {
+        const low = t.toLowerCase(), at = Math.min(...qw.map((w) => { const i = low.indexOf(w); return i < 0 ? 1e9 : i; }));
+        if (at === 1e9) return;
+        const from = at > 40 ? low.indexOf(' ', at - 40) + 1 : 0, sm = mk('small', '');
+        sm.append(from ? '\u2026' : '', T.highlight(t.slice(from, from + 110), qw), from + 110 < t.length ? '\u2026' : '');
+        b.append(sm);
+      });
+      li.append(b); return li;
+    };
+    ul.append(...list.slice(0, shown).map(row));
+    box.append(head, ul);
+    if (list.length > shown) {
+      const more = btn('ghost wide', 'See all ' + list.length + ' places', () => { shown = list.length; ul.append(...list.slice(FIND_MAX).map(row)); more.remove(); });
+      box.append(more);
+    }
+    return box;
+  }
+  const findBtn = (cls) => btn(cls, 'Find a place', () => { $('search-input').value = ''; location.hash = '#/search'; }, 'Find a place on your trips');
+
   async function findPlace() {
     const q = $('sf-q').value.trim(), out = $('sf-results');
     out.textContent = '';
@@ -2710,5 +2796,5 @@
   setInterval(() => { if (tripsVisible() && !document.hidden) runSync(); else drawSync(); }, 60000);
   syncSoon(3000);
 
-  window.TPTrips = { route, backHash, _test: { tripBrief, slidePrompt, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
+  window.TPTrips = { route, backHash, searchBox, _test: { searchStops, tripBrief, slidePrompt, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
 })();

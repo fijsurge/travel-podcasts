@@ -203,6 +203,9 @@ body.v-player main { padding-bottom: 28px; }
 .search-box:focus-within { border-color: var(--focus); }
 .search-box svg { flex: none; color: var(--muted); }
 .search-box input[type=search] { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font-size: 1.05rem; padding: 12px 0; border-radius: 0; width: auto; }
+.search-box .mic-wrap { flex: 1; min-width: 0; }
+.search-box .mic-wrap > input[type=search] { width: 100%; padding-right: 52px; }
+.search-box .mic-wrap > .mic-btn { right: -6px; }
 .results { display: grid; gap: 12px; }
 .result { display: grid; grid-template-columns: 56px 1fr; gap: 12px; padding: 12px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
 .result .cover { width: 56px; border-radius: 9px; }
@@ -211,6 +214,11 @@ body.v-player main { padding-bottom: 28px; }
 .hit:first-of-type { border-top: 0; }
 .hit small { display: block; color: var(--muted); font-size: .85rem; }
 .hit span { font-size: .93rem; line-height: 1.45; }
+.find-place { margin-bottom: 14px; }
+.found-stops .view-h { flex: 1; margin: 0; }
+.found-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.found-stop { display: grid; gap: 2px; width: 100%; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.found-stop small { color: var(--muted); font-size: .9rem; }
 mark { background: var(--hl); color: var(--hl-ink); border-radius: 3px; padding: 0 1px; }
 
 /* Create */

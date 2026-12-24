@@ -25,6 +25,8 @@ setup for a long drive.
 ## Plan a trip
 The **Trips** tab holds trips: days, each a list of stops (sights, meals, bookings, travel). A stop can have a clock
 time or just "morning/afternoon/evening", a length, a map pin, and a **Fixed** mark for bookings that can't move.
+- **Find a place:** the **Search** tab finds stops on all your trips by name, address, notes or kind ("meal"), then
+  episodes. Spelling can be a little off. Tap a place to open it on its day. Works offline.
 - **Day view:** tick stops off as you go, or skip one. Works offline.
 - **Order:** a new stop goes where its time fits. With no time, a stop added today goes after the last one you visited.
   Change it with **Place in the day** on the stop, or **Move it** in its options (⋯) on the day.

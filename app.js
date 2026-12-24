@@ -1448,7 +1448,7 @@
     if (view === 'search') runSearch($('search-input').value);
   }
 
-  /* ---------- search: every chapter, as you type ---------- */
+  /* ---------- search: places on your trips (trips.js), then every chapter, as you type ---------- */
   const fold = (t) => t.toLowerCase().replace(/[À-ſ]/g, (c) => c.normalize('NFD')[0]);
   let searchIdx = null;
   function buildSearchIndex() {
@@ -1475,8 +1475,10 @@
     const box = $('search-results');
     box.textContent = '';
     const tokens = fold(q).split(/[^a-z0-9']+/).filter((t) => t.length > 1);
+    const places = window.TPTrips ? window.TPTrips.searchBox(q) : null;
+    if (places) box.append(places);
     if (!tokens.length) {
-      box.append(mk('p', 'lede', 'Search names, places and events across every chapter of every episode.'));
+      if (!places) box.append(mk('p', 'lede', 'Find a place on your trips, or anything in an episode.'));
       return;
     }
     if (!searchIdx) buildSearchIndex();
@@ -1496,7 +1498,8 @@
       found.push({ it, headHit, hits: hits.slice(0, 3), score: (headHit ? 30 : 0) + hits.slice(0, 2).reduce((m, h) => m + h.score, 0) });
     });
     found.sort((a, b) => b.score - a.score);
-    if (!found.length) { box.append(mk('p', 'lede', 'Nothing found for “' + q.trim() + '”. Try a shorter word or another spelling.')); return; }
+    if (!found.length) { if (!places) box.append(mk('p', 'lede', 'Nothing found for “' + q.trim() + '”. Try a shorter word or another spelling.')); return; }
+    if (places) box.append(mk('h2', 'view-h', 'In episodes'));
     found.slice(0, 12).forEach(({ it, hits }) => {
       const e = it.e;
       const r = mk('div', 'result', '');
@@ -3204,7 +3207,7 @@
   /* ---------- start up ---------- */
   async function init() {
     // The trip planner (trips.js) uses these; it loads after this file.
-    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, relayUrl: () => relay().url, say, stopSay, speakBtn, episodes: () => library, stopsOf, refreshLibrary: () => loadLibrary().then(renderLibrary) };
+    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, relayUrl: () => relay().url, say, stopSay, speakBtn, highlight, episodes: () => library, stopsOf, refreshLibrary: () => loadLibrary().then(renderLibrary) };
     wire(); buildSpeedButtons(); bindMediaKeys();
     if (synth) {
       loadVoices();
