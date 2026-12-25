@@ -13,6 +13,7 @@
   const KINDS = {
     sight: { label: 'Sight', dur: 60, icon: 'landmark' },
     meal: { label: 'Meal', dur: 75, icon: 'utensils' },
+    drinks: { label: 'Drinks', dur: 60, icon: 'martini' },
     booking: { label: 'Booking', dur: 90, icon: 'ticket' },
     travel: { label: 'Travel', dur: 30, icon: 'train-front' },
   };
@@ -2155,9 +2156,12 @@
     $('sf-err').hidden = true;
     $('sf-del').hidden = !s;
     syncWhere();
+    $('sf-near').hidden = !!(s && hasLoc(s));
+    const auto = !s && dayDate(trip, di) === todayISO() && store.get('tp.nearstop', false) === true; // on the trip, and it has been used before
+    drawNear(auto ? 'looking' : 'ask');
     $('dlg-stop').showModal();
     drawEditMap();
-    if (!s) setTimeout(() => $('sf-name').focus(), 50);
+    if (auto) lookAround(); else if (!s && dayDate(trip, di) !== todayISO()) setTimeout(() => $('sf-name').focus(), 50);
   }
   // "Place in the day" follows the day and time until you choose a spot yourself.
   function fillSpots() {
@@ -2168,6 +2172,102 @@
     sel.textContent = '';
     spots(trip, di, stop).forEach((text, i) => { const o = mk('option', '', text); o.value = String(i); sel.append(o); });
     sel.value = String(sf.spot != null ? sf.spot : same ? was : slotFor(trip, di, { id: stop ? stop.id : '', time, part }, was));
+  }
+  /* "Are you there now?": the named places around the phone, nearest first; a tap fills in the name, type and pin.
+   * The spot goes to the map search (Photon, then OpenStreetMap's Overpass), so it is only looked up after a tap on
+   * "Find places near me"; from then on it runs by itself when a stop is added to today. */
+  const NEAR_KEYS = ['amenity', 'tourism', 'shop', 'historic', 'leisure', 'railway:station', 'aeroway:aerodrome'];
+  const NEAR_DULL = /^(parking.*|bench|toilets|atm|bank|waste.*|recycling|bicycle_.*|charging_station|fuel|vending_machine|post_box|telephone|shelter|drinking_water|car_.*|motorcycle_parking|taxi|dentist|doctors|clinic|school|kindergarten|childcare|information|swimming_pool|pitch|fitness_station|picnic_table|vacant)$/;
+  const nearKind = (key, v) => (/^(bar|pub|biergarten|nightclub|winery|brewery|distillery|wine|alcohol)$/.test(v) ? 'drinks'
+    : /^(restaurant|cafe|fast_food|food_court|ice_cream|bakery|coffee)$/.test(v) ? 'meal' : key === 'railway' || key === 'aeroway' ? 'travel' : 'sight');
+  const getJson = async (url, opt) => {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 10000);
+    try { const r = await fetch(url, Object.assign({ signal: c.signal }, opt)); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); } finally { clearTimeout(t); }
+  };
+  async function photonAround(at, m) {
+    const d = await getJson('https://photon.komoot.io/reverse?lang=en&limit=40&lat=' + at.lat.toFixed(5) + '&lon=' + at.lon.toFixed(5) + '&radius=' + m / 1000 + NEAR_KEYS.map((k) => '&osm_tag=' + k).join(''));
+    return (d.features || []).map((f) => {
+      const p = f.properties || {}, street = p.street ? [p.street, p.housenumber].filter(Boolean).join(' ') : '';
+      return { name: p.name, key: p.osm_key, v: p.osm_value || '', street, where: [p.name, street, p.city || p.town || p.village, p.country].filter(Boolean).join(', '), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] };
+    });
+  }
+  async function overpassAround(at, m) {
+    const q = '[out:json][timeout:9];(' + NEAR_KEYS.map((k) => { const [a, b] = k.split(':'); return 'nwr(around:' + m + ',' + at.lat.toFixed(5) + ',' + at.lon.toFixed(5) + ')[name][' + a + (b ? '=' + b : '') + '];'; }).join('') + ');out center 60;';
+    const d = await getJson('https://overpass-api.de/api/interpreter', { method: 'POST', body: new URLSearchParams({ data: q }) });
+    return (d.elements || []).map((e) => {
+      const t = e.tags || {}, c = e.center || e, key = NEAR_KEYS.map((k) => k.split(':')[0]).find((k) => t[k]), street = t['addr:street'] ? [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ') : '';
+      return { name: t['name:en'] || t.name, key, v: t[key] || '', street, where: [t.name, street, t['addr:city']].filter(Boolean).join(', '), lat: c.lat, lon: c.lon };
+    });
+  }
+  async function placesAround(at) {
+    const tidy = (list) => {
+      const seen = new Set();
+      return list.filter((p) => p.name && isFinite(p.lat) && isFinite(p.lon) && !NEAR_DULL.test(p.v)).map((p) => Object.assign(p, { d: metres(at, p) })).sort((a, b) => a.d - b.d)
+        .filter((p) => { const k = plain(p.name); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 18);
+    };
+    const reach = Math.min(400, Math.max(200, Math.round(at.acc || 0)));
+    let failed = 0, best = [];
+    for (const [look, m] of [[photonAround, reach], [overpassAround, reach], [photonAround, 800]]) {
+      try { const l = tidy(await look(at, m)); if (l.length > best.length) best = l; } catch (e) { failed++; }
+      if (best.length >= 3) break;
+    }
+    if (failed === 3) throw new Error('No answer from the map search.');
+    return best;
+  }
+  const whereAmI = () => new Promise((ok, no) => {
+    if (!navigator.geolocation) { no({ code: 2 }); return; }
+    navigator.geolocation.getCurrentPosition((p) => ok({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }), no, { enableHighAccuracy: true, timeout: 15000, maximumAge: 20000 });
+  });
+  async function lookAround() {
+    const my = sf, still = () => sf === my && $('dlg-stop').open;
+    drawNear('looking');
+    let at;
+    try { at = await whereAmI(); } catch (e) { if (still()) drawNear(e && e.code === 1 ? 'blocked' : 'lost'); return; }
+    store.set('tp.nearstop', true);
+    if (!still()) return;
+    my.here = at;
+    if (my.lat == null && maps.edit) maps.edit.setView([at.lat, at.lon], 17, { animate: false });
+    my.around = []; my.aroundNote = '';
+    if (!T.online()) my.aroundNote = 'No connection, so no list of places.';
+    else { try { my.around = await placesAround(at); if (!my.around.length) my.aroundNote = 'No places found close by.'; } catch (e) { my.aroundNote = 'The map search did not answer.'; } }
+    if (still()) drawNear('list');
+  }
+  function pickNear(p) {
+    if (p.name) {
+      const n = $('sf-name'), was = n.value.trim();
+      if (!was || was === sf.nearName) { n.value = p.name.slice(0, 80); sf.nearName = n.value; }
+      if (!sf.stop && !sf.kindSet) { $('sf-kind').value = nearKind(p.key, p.v); fillDurs(KINDS[$('sf-kind').value].dur); }
+      $('sf-q').value = p.where;
+    } else if ($('sf-q').value === sf.nearWhere) $('sf-q').value = '';
+    sf.nearWhere = p.name ? p.where : '';
+    $('sf-results').textContent = '';
+    setLoc(p.lat, p.lon, true);
+    drawNear('picked', p.name || 'where you are now');
+  }
+  function drawNear(state, words) {
+    const box = $('sf-near'), had = box.contains(document.activeElement); box.textContent = '';
+    const say = (t) => { const p = mk('p', 'fine', t); p.setAttribute('role', 'status'); box.append(p); };
+    const again = (t) => { const b = btn('ghost wide', t, lookAround); b.dataset.icon = 'locate-fixed'; box.append(b); };
+    box.append(mk('h3', 'sec', state === 'picked' ? 'Where you are' : 'Are you there now?'));
+    if (state === 'ask') { again('Find places near me'); say('Shares where you are with the map search.'); }
+    else if (state === 'looking') say('Looking for places near you\u2026');
+    else if (state === 'blocked') { say('Location is off for this app. Allow it in your browser\u2019s settings.'); again('Try again'); }
+    else if (state === 'lost') { say('Could not find where you are.'); again('Try again'); }
+    else if (state === 'picked') { say('Pinned: ' + words + '.'); const b = btn('ghost wide', 'Choose another place', () => drawNear('list')); b.dataset.icon = 'map-pin'; box.append(b); }
+    else {
+      if (sf.aroundNote) say(sf.aroundNote);
+      const ul = mk('ul', 'sf-results');
+      const row = (icon, name, sub, go) => { const li = mk('li'), b = btn('opt', '', go); b.dataset.icon = icon; b.append(mk('span', '', name), mk('small', '', sub)); li.append(b); ul.append(li); };
+      const all = sf.around || [];
+      (sf.nearAll ? all : all.slice(0, 5)).forEach((p) => {
+        const what = p.v.replace(/_/g, ' ');
+        row(KINDS[nearKind(p.key, p.v)].icon, p.name, [what === 'yes' ? '' : what.charAt(0).toUpperCase() + what.slice(1), Math.max(10, Math.round(p.d / 10) * 10) + ' m away', p.street].filter(Boolean).join(' \u00b7 '), () => pickNear(p));
+      });
+      row('map-pin', 'Pin where I am now', 'Then type the name', () => pickNear(sf.here));
+      box.append(ul);
+      if (!sf.nearAll && all.length > 5) { const b = btn('ghost wide', 'Show more places', () => { sf.nearAll = true; drawNear('list'); }); b.dataset.icon = 'chevron-down'; box.append(b); }
+    }
+    if (had) { const f = box.querySelector('button'); if (f) f.focus({ preventScroll: true }); }
   }
   function fillDurs(v) {
     const sel = $('sf-dur'); sel.textContent = '';
@@ -2193,11 +2293,11 @@
       const others = sf.trip.days[sf.di].stops.filter((x) => hasLoc(x) && (!sf.stop || x.id !== sf.stop.id));
       others.forEach((x) => L.circleMarker([x.lat, x.lon], { radius: 6, color: '#51646e', weight: 2, fillOpacity: 0.4 }).addTo(m).bindTooltip(x.name));
       m.on('click', (ev) => { setLoc(ev.latlng.lat, ev.latlng.lng); });
-      const centre = sf.lat != null ? [sf.lat, sf.lon] : others.length ? [others[0].lat, others[0].lon] : allLocs()[0] || null;
+      const centre = sf.lat != null ? [sf.lat, sf.lon] : sf.here ? [sf.here.lat, sf.here.lon] : others.length ? [others[0].lat, others[0].lon] : allLocs()[0] || null;
       setTimeout(() => {
         if (maps.edit !== m) return;
         m.invalidateSize();
-        if (centre) m.setView(centre, sf.lat != null ? 16 : 14); else m.setView([30, 0], 2);
+        if (centre) m.setView(centre, sf.lat != null ? 16 : sf.here ? 17 : 14); else m.setView([30, 0], 2);
         placePin();
       }, 120);
     } catch (e) {
@@ -2214,7 +2314,7 @@
   function setLoc(lat, lon, pan) {
     sf.lat = Math.round(lat * 1e5) / 1e5; sf.lon = Math.round(lon * 1e5) / 1e5;
     syncWhere(); placePin();
-    if (pan && maps.edit) maps.edit.setView([sf.lat, sf.lon], 16);
+    if (pan && maps.edit) maps.edit.setView([sf.lat, sf.lon], 16, { animate: false });
   }
   // Coordinates or a Google Maps link are read straight away; anything else is a place search (OpenStreetMap's Nominatim).
   function parseCoords(q) {
@@ -2228,6 +2328,7 @@
   // is offered too: its address, or a long Maps link with "@lat,lon" in it, can be pasted back here.
   function searchNear() {
     if (sf.lat != null) return { lat: sf.lat, lon: sf.lon };
+    if (sf.here) return { lat: sf.here.lat, lon: sf.here.lon };
     const near = sf.trip.days.flatMap((d) => d.stops.filter(hasLoc));
     if (near.length) return { lat: near.reduce((a, x) => a + x.lat, 0) / near.length, lon: near.reduce((a, x) => a + x.lon, 0) / near.length };
     const m = maps.edit;
@@ -2889,7 +2990,7 @@
           S('DuSable Bridge', 'sight', '', 15, 41.8886, -87.6243),
           S("Lunch at Bongiorno's", 'meal', '12:45', 60, null, null, { where: "Bongiorno's, Wabash Avenue, Chicago" }),
           S('Dinner at Steak 48', 'meal', '19:00', 120, null, null, { fixed: true, where: 'Steak 48, Wabash Avenue, Chicago' }),
-          S('Nightcap at The Kerryman', 'meal', '', 60, 41.8928, -87.6314, { part: 'evening' }),
+          S('Nightcap at The Kerryman', 'drinks', '', 60, 41.8928, -87.6314, { part: 'evening' }),
         ] },
         { stops: [
           S('Wabash Avenue elevated tracks', 'sight', '12:00', 15, 41.8826, -87.6260),
@@ -2931,7 +3032,7 @@
     $('sf-part').addEventListener('change', () => { if ($('sf-part').value) $('sf-time').value = ''; fillSpots(); });
     $('sf-day').addEventListener('change', () => { sf.spot = null; fillSpots(); });
     $('sf-spot').addEventListener('change', () => { sf.spot = parseInt($('sf-spot').value, 10); });
-    $('sf-kind').addEventListener('change', () => { if (!sf.stop) fillDurs(KINDS[$('sf-kind').value].dur); if ($('sf-kind').value === 'booking') $('sf-fixed').checked = true; });
+    $('sf-kind').addEventListener('change', () => { sf.kindSet = true; if (!sf.stop) fillDurs(KINDS[$('sf-kind').value].dur); if ($('sf-kind').value === 'booking') $('sf-fixed').checked = true; });
     $('dlg-rate').addEventListener('close', saveRate);
     $('rate-any').addEventListener('input', typedFaces);
     $('rate-any').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('rate-any').blur(); } });

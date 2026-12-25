@@ -151,7 +151,8 @@ Write a one-line `summary`, such as "Storybook ready: 9 days, a Vibe Meter for e
 ```
 - `tz` is the IANA time zone of the place (for calendars); give it when you know where the trip is.
 - Every day of the trip is listed in order. A day with nothing planned has an empty `stops` list.
-- `kind`: `sight` (also museums, walks, shops), `meal` (a reserved one too, with `fixed: true`), `booking` (a show, tour or ticket with a set time), or
+- `kind`: `sight` (also museums, walks, shops), `meal` (a reserved one too, with `fixed: true`), `drinks` (a bar or
+  pub, no meal), `booking` (a show, tour or ticket with a set time), or
   `travel` (flight, train, transfer).
 - `time` "HH:MM" (24-hour clock) only where the itinerary gives a time or something is booked; otherwise `part`
   `morning`, `afternoon` or `evening`, or both empty.
