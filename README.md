@@ -24,17 +24,23 @@ setup for a long drive.
 
 ## Plan a trip
 The **Trips** tab holds trips: days, each a list of stops (sights, meals, bookings, travel). A stop can have a clock
-time or just "morning/afternoon/evening", a length, a map pin, and a **Fixed** mark for bookings that can't move.
-- **Day view:** tick stops off as you go, or skip one. Works offline.
+time or just "morning/afternoon/evening", a length, a map pin, and a **Booked** mark for times that can't move.
+Each kind has its own colour and icon everywhere; a reserved dinner is a meal marked Booked.
+- **The trip page** has one card for each day. Calendar, slides, checks and backups are under **Calendar, slides and more**.
+- **Day view:** the map, then the next stop: when it is, when to leave, **Directions** and **Visited**. Tap the coloured
+  squares or a map pin to look at another stop. The whole day is listed below; tap a stop there for everything else.
+  Works offline.
+- **Change plans:** running late, skip the next stop, do another stop first, or add one.
+- **Edit this day** (below the list): change times in place and move stops up or down.
 - **Order:** a new stop goes where its time fits. With no time, a stop added today goes after the last one you visited.
-  Change it with **Place in the day** on the stop, or **Move it** in its options (⋯) on the day.
+  Change it with **Place in the day** on the stop, or **Move it** under **More choices** on the stop.
 - **Rate it:** on a visited stop, pick any emojis, as many as you like (😀 🍾 🍾). What they mean is up to you. They
   show on the day and the trip page. When both phones rate a place, the emojis from both are kept.
-- **Running behind?** The app suggests new times for the rest of the day, keeps fixed bookings, and moves what no longer
+- **We are running late** (in Change plans): the app suggests new times for the rest of the day, keeps fixed bookings, and moves what no longer
   fits to the next day. **Fit it back in** finds the best spot for a skipped stop. Nothing changes until you tap Apply.
 - Every change shows an **Undo** button. With the request relay set up (and its `TRIPS_TOKEN`, see relay/README.md),
   trips are shared between phones through the private repository `travel-podcasts-trips`; without it they stay on the
-  phone. **More > Save a copy** writes a backup file that **Open a trip file** reads on any phone.
+  phone. **Calendar, slides and more > Save a copy** writes a backup file that **Open a trip file** reads on any phone.
 - **Bring in an itinerary** / **Ask Claude:** paste text, add a PDF, Word file or photo, or give a Google Doc link.
   Claude answers with a new trip or a list of changes for you to approve (needs the relay; see relay/README.md).
 - **Listen:** a stop within about 150 m of a walking-tour stop (or with its name, nearby) gets a Listen button that opens
@@ -49,12 +55,12 @@ time or just "morning/afternoon/evening", a length, a map pin, and a **Fixed** m
 - Stops carry a **website or booking link** (on the day and on Claude's suggestions, before you approve) and how you
   get there (walk, bus or train, taxi, car, bike) with a **Directions** link that opens Google Maps for that leg.
 - Google Maps share links (maps.app.goo.gl) work in place search: the relay opens them. Stops from Claude without a
-  pin are looked up on the phone, and only clear matches are kept; **More > Find missing map pins** does the same.
+  pin are looked up on the phone, and only clear matches are kept; **Search for all of them** (under stops that need a map pin) does the same.
 - **Calendar** (on a trip): put the stops in your phone's calendar. Choose which stops (timed stops and fixed bookings,
   every stop, or fixed bookings only), the trip's time zone, an alert, and whether notes go in. **Subscribe** (needs the
   relay with `TRIPS_TOKEN`) gives Apple Calendar, Google Calendar or any calendar a link it re-reads, so moved, changed
   and skipped stops update by themselves; **Stop the calendar** or **Make a new link** empties the old one. Without the
-  relay, **Save a calendar file** (and **Add to calendar** in a stop's options, as a file or a Google Calendar link)
+  relay, **Save a calendar file** (and **Add to calendar** under a stop's More choices, as a file or a Google Calendar link)
   adds the plan as it is now, and the sheet says when the plan has changed since. A stop's options can also put it in
   or leave it out of the trip calendar.
 - Place search uses OpenStreetMap data (Photon, then Nominatim), only when you tap Find; a Google Maps link helps with places they don't list.
