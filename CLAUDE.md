@@ -13,6 +13,16 @@ CSS and JavaScript; works offline through `sw.js`.
 When a shipped file is added or renamed, add it to `SHELL` in `sw.js`. Bump `CACHE` in `sw.js` with every change
 to a shipped file, so phones pick up the new version.
 
+## Trips: how a stop looks
+
+- **One colour and one icon for each kind of stop, everywhere:** Sight blue `landmark`, Meal rust `utensils`, Booking purple
+  `ticket`, Travel grey `train-front` (`KINDS`, `lookOf()` and `tileEl()` in trips.js; `--k-*` in style.css). Never use
+  these colours for anything else, and always show the kind in words nearby. Visited is a green tick, skipped a dashed edge.
+- A reserved meal is a Meal labelled "Booked" (`fixed`), not a Booking. Bookings are shows, tours and tickets.
+- **The day view shows one stop at a time:** map, then the next stop with Directions and Visited, then the whole day as short rows.
+  A new action on a stop goes in its sheet (`openStopActs`), a new trip job in "Calendar, slides and more", not on the page.
+- Reordering and time changes live behind "Edit this day".
+
 ## Accessibility: reading and writing ease (applies to every change)
 
 People who use this app have dyslexia and dysgraphia. Every screen, button and message must be easy to read and
