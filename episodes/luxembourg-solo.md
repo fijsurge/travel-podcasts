@@ -2,6 +2,7 @@
 title: The Story of Luxembourg (one narrator)
 place: Luxembourg
 order: 11
+added: 2026-11-09
 blurb: From a Roman-era fortress and a medieval dynasty to the Gibraltar of the North, a steel nation and a modern financial centre.
 lat: 49.6116
 lon: 6.1319

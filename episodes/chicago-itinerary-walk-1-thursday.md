@@ -4,6 +4,7 @@ place: Chicago Itinerary
 format: walk
 series: Chicago Itinerary
 order: 1
+added: 2026-11-15
 blurb: A short three-stop walk from the Pendry's Art Deco tower to the DuSable Bridge and a River North Irish bar, with an Irish tavern's Christmas lights as the alternative nightcap. Done in two pieces, a lunch walk and a nightcap walk.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

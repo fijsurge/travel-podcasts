@@ -4,6 +4,7 @@ place: Antwerp
 format: overview
 series: Antwerp
 order: 3
+added: 2026-11-09
 blurb: A one-day briefing on Antwerp's spookiest side. A giant with a taste for hands, a shapeshifter by the river, and the real dark chapters, with legend and history kept apart.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

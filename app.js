@@ -915,6 +915,13 @@
     return g.slice().sort((a, b) => (variantOf(a) === 'Conversation' ? 0 : 1) - (variantOf(b) === 'Conversation' ? 0 : 1));
   }
   const isPrimary = (e) => family(e)[0] === e;
+  // The order of every list of episodes: the trip you are on (or the next one) first, then the newest. An episode
+  // with no "added" date counts as brand new. An old trip never stays on top because of its name.
+  function ordered(list) {
+    const t = window.TPTrips, near = t && t.onTrip ? t.onTrip() : () => false;
+    const rank = new Map(list.map((e) => [e, near(e) ? 0 : 1])), day = (e) => e.added || '9999';
+    return list.slice().sort((a, b) => rank.get(a) - rank.get(b) || day(b).localeCompare(day(a)) || a.order - b.order || a.title.localeCompare(b.title));
+  }
 
   function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
   function rng(seed) {
@@ -1162,7 +1169,7 @@
     return [...by].map(([place, eps]) => {
       const todo = eps.filter((x) => !savedOffline(x));
       return { place, eps, todo, mb: todo.reduce((n, x) => n + epBytes(x), 0) / 1048576 };
-    }).sort((a, b) => (b.todo.length > 0) - (a.todo.length > 0) || a.place.localeCompare(b.place));
+    }).sort((a, b) => (b.todo.length > 0) - (a.todo.length > 0));
   }
   async function savePack(p) {
     if (packBusy.has(p.place)) return;
@@ -1310,8 +1317,30 @@
     box.append(sec);
   }
 
+  // First on Home: what to play today, from the trip you are on; before a trip, what goes with the next one.
+  function renderForTrip(box) {
+    const t = window.TPTrips, f = t && t.listenNow ? t.listenNow() : null;
+    const eps = f ? f.eps.filter((x) => !hidden.includes(x.ep.id)) : [];
+    if (!eps.length) return;
+    const sec = mk('section', 'shelf', '');
+    sec.append(mk('h2', '', f.title), mk('p', 'sub', f.sub));
+    const list = mk('div', 'cont', '');
+    eps.forEach(({ ep: x, words }) => {
+      const c = mk('button', 'cont-card', ''); c.type = 'button';
+      const s = mk('span', '', '');
+      s.append(mk('span', 'c-title', x.title), mk('div', 'c-sub', `${x.minutes} min \u00b7 ${words}`));
+      c.append(coverEl(x), s);
+      c.addEventListener('click', () => { location.hash = '#/e/' + encodeURIComponent(x.id); });
+      list.append(c);
+    });
+    const go = mk('button', 'ghost wide', f.button); go.type = 'button'; go.dataset.icon = 'calendar-days';
+    go.addEventListener('click', () => { location.hash = f.hash; });
+    sec.append(list, go);
+    box.append(sec);
+  }
+
   function renderHome() {
-    const visible = library.filter((x) => !hidden.includes(x.id));
+    const visible = ordered(library.filter((x) => !hidden.includes(x.id)));
     renderPlaceChips($('home-places'), [...new Set(visible.map((x) => x.place).filter(Boolean))]);
     const box = $('home-shelves');
     box.textContent = '';
@@ -1323,9 +1352,7 @@
       return;
     }
     renderWelcome(box);
-    renderOnItsWay(box);
-    renderNear(box);
-    renderPacks(box, visible);
+    if (!placeFilter) renderForTrip(box);
     const shelf = (title, sub) => { const s = mk('section', 'shelf', ''); s.append(mk('h2', '', title)); if (sub) s.append(mk('p', 'sub', sub)); box.append(s); return s; };
     const cont = shown.filter((x) => { const p = percent(x); return p > 0 && p < 100; })
       .sort((a, b) => ((progress[b.id] || {}).t || 0) - ((progress[a.id] || {}).t || 0)).slice(0, 3);
@@ -1345,6 +1372,8 @@
       });
       s.append(list);
     }
+    renderOnItsWay(box);
+    renderNear(box);
     ['overview', 'walk', 'deep'].forEach((f) => {
       const items = shown.filter((x) => fmtOf(x) === f && isPrimary(x));
       if (!items.length) return;
@@ -1353,6 +1382,7 @@
       items.forEach((x) => ul.append(buildTile(x)));
       s.append(ul);
     });
+    renderPacks(box, visible);
   }
 
   function buildCard(e, removed) {
@@ -1402,7 +1432,7 @@
   }
 
   function renderEpisodes() {
-    const visible = library.filter((e) => !hidden.includes(e.id));
+    const visible = ordered(library.filter((e) => !hidden.includes(e.id)));
     renderPlaceChips($('place-chips'), [...new Set(visible.map((e) => e.place).filter(Boolean))]);
     const ul = $('cards');
     ul.textContent = '';
@@ -3204,7 +3234,8 @@
   /* ---------- start up ---------- */
   async function init() {
     // The trip planner (trips.js) uses these; it loads after this file.
-    window.TP = { $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, relayUrl: () => relay().url, say, stopSay, speakBtn, episodes: () => library, stopsOf, refreshLibrary: () => loadLibrary().then(renderLibrary) };
+    window.TP = { centreOf: placeCentre, formatOf: fmtOf, isPrimary, $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, relayUrl: () => relay().url, say, stopSay, speakBtn, episodes: () => library, stopsOf, refreshLibrary: () => loadLibrary().then(renderLibrary) };
+    window.addEventListener('tp-trips', () => { if (view === 'home') renderLibrary(); }); // a trip changed: Home lists its episodes first
     wire(); buildSpeedButtons(); bindMediaKeys();
     if (synth) {
       loadVoices();

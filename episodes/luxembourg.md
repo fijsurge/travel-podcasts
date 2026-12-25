@@ -2,6 +2,7 @@
 title: The Story of Luxembourg
 place: Luxembourg
 order: 1
+added: 2026-11-09
 blurb: Two hosts, Anna and Ben, tell the story of Luxembourg, from a Roman-era fortress and a medieval dynasty to a modern financial centre.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

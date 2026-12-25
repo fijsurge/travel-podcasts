@@ -4,6 +4,7 @@ place: Chicago Itinerary
 format: walk
 series: Chicago Itinerary
 order: 3
+added: 2026-11-15
 blurb: A two-stop walk from the Pendry across the bridge to the stone-studded Tribune Tower, then through River North to the Italian beef stand behind The Bear.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

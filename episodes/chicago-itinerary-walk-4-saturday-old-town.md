@@ -4,6 +4,7 @@ place: Chicago Itinerary
 format: walk
 series: Chicago Itinerary
 order: 4
+added: 2026-11-15
 blurb: A short two-stop winter stroll through the Old Town Triangle's rebuilt cottages and brick streets, ending at the rib tavern where Frank Sinatra had a booth.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

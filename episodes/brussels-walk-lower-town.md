@@ -4,6 +4,7 @@ place: Brussels
 format: walk
 series: Brussels
 order: 4
+added: 2026-11-09
 blurb: A stop-by-stop walk from the Manneken Pis through the Grand Place and the Galeries to the buried river and the island where Brussels began. Allow about two hours with pauses.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

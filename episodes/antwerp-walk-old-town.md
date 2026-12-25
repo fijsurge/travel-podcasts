@@ -4,6 +4,7 @@ place: Antwerp
 format: walk
 series: Antwerp
 order: 2
+added: 2026-11-09
 blurb: A stop-by-stop walk from the river and Het Steen through the Grote Markt and the cathedral to the printing museum and the Rubens House. Allow about two hours with pauses.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

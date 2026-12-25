@@ -30,6 +30,8 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Day view:** the map, then the next stop: when it is, when to leave, **Directions** and **Visited**. Tap the coloured
   squares or a map pin to look at another stop. The whole day is listed below; tap a stop there for everything else.
   Works offline.
+- **Podcasts for today:** on the day and at the top of Home, the episodes that go with today's stops. Before a trip,
+  Home shows the next trip's. Everywhere else the newest episodes come first (`added:` in the episode file).
 - **Change plans:** running late, skip the next stop, do another stop first, or add one.
 - **Edit this day** (below the list): change times in place and move stops up or down.
 - **Order:** a new stop goes where its time fits. With no time, a stop added today goes after the last one you visited.
@@ -76,6 +78,7 @@ Episode format:
 title: The Story of X
 place: X
 order: 3
+added: 2026-12-24
 blurb: One sentence for the library card.
 ---
 
