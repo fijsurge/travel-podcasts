@@ -34,6 +34,7 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Podcasts for today:** on the day and at the top of Home, the episodes that go with today's stops. Before a trip,
   Home shows the next trip's. Everywhere else the newest episodes come first (`added:` in the episode file).
 - **Change plans:** running late, skip the next stop, do another stop first, or add one.
+- **Wrong type?** Tap a stop's icon to change it: in the day's list, on the stop itself, or the ringed square at the top.
 - **Edit this day** (below the list): change times in place and move stops up or down.
 - **Order:** a new stop goes where its time fits. With no time, a stop added today goes after the last one you visited.
   Change it with **Place in the day** on the stop, or **Move it** under **More choices** on the stop.
@@ -66,7 +67,7 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
   relay, **Save a calendar file** (and **Add to calendar** under a stop's More choices, as a file or a Google Calendar link)
   adds the plan as it is now, and the sheet says when the plan has changed since. A stop's options can also put it in
   or leave it out of the trip calendar.
-- **Are you there now?** When adding a stop, **Find places near me** lists what is around you; a tap fills in the name,
+- **Are you there now?** When adding or editing a stop, **Find places near me** lists what is around you; a tap fills in the name,
   type and pin. It sends your location to Photon or Overpass (OpenStreetMap data). After the first use it runs by
   itself when you add a stop to today.
 - Place search uses OpenStreetMap data (Photon, then Nominatim), only when you tap Find; a Google Maps link helps with places they don't list.

@@ -874,6 +874,11 @@ body:has(#view-trips:not([hidden]) .day-top) .undo-bar { bottom: auto; top: calc
 
 /* one stop's sheet, and Change plans */
 .so-head { display: flex; align-items: center; gap: 12px; }
+.kind-btn { flex: none; display: grid; justify-items: center; gap: 2px; padding: 4px; border: 0; background: transparent; color: var(--ink); font-size: .9rem; font-weight: 650; }
+.day-rows > li { position: relative; }
+.kind-tap { position: absolute; left: 0; top: 0; bottom: 0; width: calc(2.75rem + 16px); padding: 0; border: 0; border-radius: 14px; background: transparent; } /* over the row's icon */
+.kind-opt { display: flex; align-items: center; gap: 12px; }
+.kind-opt small { margin-left: auto; }
 #sact-opts { display: grid; gap: 10px; }
 #sact-opts > * { min-width: 0; margin-top: 0; margin-bottom: 0; }
 .so-go { width: 100%; min-height: 54px; font-size: 1.05rem; text-decoration: none; }

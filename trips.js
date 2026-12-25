@@ -1455,6 +1455,24 @@
     t.append(window.TPUI.ico(s.status === 'done' ? 'check' : s.status === 'skipped' ? 'skip-forward' : KINDS[lookOf(s)].icon));
     return t;
   }
+  // Tapping a stop's icon changes its type: in the stop's sheet, in the day's list, and on the stop shown on the day page.
+  function openKind(trip, s) {
+    $('sact-title').textContent = 'Change type';
+    const box = $('sact-opts'); box.textContent = '';
+    box.append(mk('p', 'fine', s.name));
+    Object.keys(KINDS).forEach((v) => {
+      const b = mk('button', 'opt kind-opt'), on = lookOf(s) === v; b.type = 'button'; b.dataset.icon = 'none';
+      b.append(tileEl({ kind: v, name: '', status: 'todo' }), mk('span', '', KINDS[v].label));
+      if (on) { b.setAttribute('aria-current', 'true'); b.append(mk('small', '', 'Now')); }
+      b.addEventListener('click', () => {
+        $('dlg-sact').close();
+        if (!on) commit(trip, s.name + ' is now: ' + kindWords(Object.assign({}, s, { kind: v })).join(', ') + '.', () => { s.kind = v; });
+      });
+      box.append(b);
+    });
+    showSact();
+  }
+  const kindTap = (trip, s, cls) => { const b = btn(cls, '', () => openKind(trip, s), 'Change type of ' + s.name + '. Now: ' + KINDS[lookOf(s)].label); b.dataset.icon = 'none'; return b; };
   const dayHash = (trip, di) => '#/trip/' + encodeURIComponent(trip.id) + '/day/' + di;
   const longDay = (trip, di) => dayLabel(dayDate(trip, di), { weekday: 'long', day: 'numeric', month: 'long' });
   const plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
@@ -1649,7 +1667,7 @@
     if (n > 1) {
       const strip = mk('div', 'strip'); strip.setAttribute('role', 'group'); strip.setAttribute('aria-label', 'Stops of the day');
       day.stops.forEach((x, k) => {
-        const b = btn('strip-btn', '', () => pick(x), 'Stop ' + (k + 1) + ': ' + x.name + ', ' + kindWords(x).join(', ') + (x.status === 'done' ? ', visited' : x.status === 'skipped' ? ', skipped' : ''));
+        const b = btn('strip-btn', '', () => (x === s ? openKind(trip, x) : pick(x)), 'Stop ' + (k + 1) + ': ' + x.name + ', ' + kindWords(x).join(', ') + (x.status === 'done' ? ', visited' : x.status === 'skipped' ? ', skipped' : '') + (x === s ? '. Tap to change type' : ''));
         b.dataset.icon = 'none'; b.setAttribute('aria-pressed', String(x === s));
         b.append(tileEl(x)); strip.append(b);
       });
@@ -1742,7 +1760,7 @@
         const fc = facesEl(s); if (fc) words.append(fc);
         b.append(tileEl(s), words, window.TPUI.ico('chevron-right'));
         b.addEventListener('click', () => openStopActs(trip, di, s));
-        li.append(b); ol.append(li);
+        li.append(b, kindTap(trip, s, 'kind-tap')); ol.append(li);
       });
       box.append(ol);
     }
@@ -1925,7 +1943,7 @@
     const head = mk('div', 'so-head'), words = mk('div', 'so-words'), w = whenOf(s, r);
     words.append(mk('p', 'dp-kind k-text-' + lookOf(s), kindWords(s).join(' · ')));
     const when = mk('p', 'dp-time'); when.append(mk('strong', '', w.text), ' ', mk('span', '', s.status === 'todo' ? (w.note ? w.note + ', ' : '') + 'for ' + durText(durOf(s)) : w.note));
-    words.append(when); head.append(tileEl(s, 'large'), words); box.append(head);
+    words.append(when); const kt = kindTap(trip, s, 'kind-btn'); kt.append(tileEl(s, 'large'), mk('span', '', 'Change')); head.append(kt, words); box.append(head);
     if (r && r.late) box.append(iconLine('late', 'alarm-clock', 'You may be about ' + r.late + ' min late.'));
     else if (s.fixed && s.status === 'todo') box.append(iconLine('booked-note', 'ticket', s.kind === 'travel' ? 'The time is set. Be on time.' : 'This is booked. Be on time.'));
     const pn = notesEl(s, true); if (pn) box.append(pn);
@@ -2156,7 +2174,6 @@
     $('sf-err').hidden = true;
     $('sf-del').hidden = !s;
     syncWhere();
-    $('sf-near').hidden = !!(s && hasLoc(s));
     const auto = !s && dayDate(trip, di) === todayISO() && store.get('tp.nearstop', false) === true; // on the trip, and it has been used before
     drawNear(auto ? 'looking' : 'ask');
     $('dlg-stop').showModal();
