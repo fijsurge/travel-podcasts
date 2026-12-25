@@ -141,6 +141,9 @@ body.v-player main { padding-bottom: 28px; }
 /* Home shelves */
 .shelf { margin: 22px 0 0; }
 .shelf h2 { font: 400 1.25rem/1.3 var(--serif); margin: 0; }
+.home-trip + .shelf h2 { margin-bottom: 8px; }
+.home-trip-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.home-trip-acts > button { flex: 1 1 auto; min-height: 52px; }
 .shelf .sub { color: var(--muted); font-size: .9rem; margin: 0 0 10px; }
 .tiles {
   display: flex; gap: 14px; overflow-x: auto; margin: 0 -16px; padding: 4px 16px 10px;

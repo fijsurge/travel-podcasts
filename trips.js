@@ -1040,19 +1040,21 @@
       .map(({ ep, ss }) => ({ ep, words: ss[0].name + (ss.length > 1 ? ' and ' + (ss.length - 1) + ' more' : '') }))
       .concat(areaOverviews(stops).filter((e) => !by.has(e.id)).map((ep) => ({ ep, words: BEFORE })));
   }
-  // For Home: today's episodes on a trip under way, else that trip's, else the next trip's.
+  // For Home: the trip under way (or the next one), the way to its pages, and its episodes: today's, else the whole trip's.
   const tripsNow = () => trips.filter((t) => todayIndex(t) >= 0);
   const tripNext = () => trips.filter((t) => t.start > todayISO()).sort((a, b) => a.start.localeCompare(b.start))[0] || null;
   function listenNow() {
-    const now = tripsNow();
-    for (const t of now) {
-      const di = todayIndex(t), eps = dayEpisodes(t, di);
-      if (eps.length) return { title: 'Podcasts for today', sub: t.name + ', ' + longDay(t, di), eps, hash: dayHash(t, di), button: 'See today\u2019s plan' };
-    }
-    const t = now[0] || tripNext();
+    const now = tripsNow(), t = now.find((x) => dayEpisodes(x, todayIndex(x)).length) || now[0] || tripNext();
     if (!t) return null;
-    const eps = tripEpisodes(t).map(({ ep, n }) => ({ ep, words: n ? coversWords(n) : BEFORE }));
-    return { title: now.length ? 'Podcasts for this trip' : 'Podcasts for your next trip', sub: t.name + ', ' + tripDates(t), eps, hash: '#/trip/' + encodeURIComponent(t.id), button: 'See the trip' };
+    const di = todayIndex(t), hash = '#/trip/' + encodeURIComponent(t.id);
+    const f = { name: t.name, when: di >= 0 ? longDay(t, di) : tripDates(t), hash, today: di >= 0 ? dayHash(t, di) : '' };
+    f.eps = di >= 0 ? dayEpisodes(t, di) : [];
+    f.title = 'Podcasts for today';
+    if (!f.eps.length) {
+      f.title = di >= 0 ? 'Podcasts for this trip' : 'Podcasts for your next trip';
+      f.eps = tripEpisodes(t).map(({ ep, n }) => ({ ep, words: n ? coversWords(n) : BEFORE }));
+    }
+    return f;
   }
   const coversWords = (n) => 'covers ' + n + ' of your stops';
   // Tells whether an episode goes with the trip under way, or the next one when there is none.

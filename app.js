@@ -1317,13 +1317,24 @@
     box.append(sec);
   }
 
-  // First on Home: what to play today, from the trip you are on; before a trip, what goes with the next one.
+  // First on Home: the trip you are on (or the next one), one tap from today's plan, then what to play.
   function renderForTrip(box) {
     const t = window.TPTrips, f = t && t.listenNow ? t.listenNow() : null;
-    const eps = f ? f.eps.filter((x) => !hidden.includes(x.ep.id)) : [];
+    if (!f) return;
+    const top = mk('section', 'shelf home-trip', ''), acts = mk('div', 'home-trip-acts', '');
+    top.append(mk('h2', '', f.name), mk('p', 'sub', (f.today ? '' : 'Your next trip: ') + f.when));
+    const go = (cls, words, hash, icon) => {
+      const b = mk('button', cls, words); b.type = 'button'; b.dataset.icon = icon;
+      b.addEventListener('click', () => { location.hash = hash; });
+      acts.append(b);
+    };
+    if (f.today) go('primary', 'Today\u2019s plan', f.today, 'calendar-days');
+    go(f.today ? 'ghost' : 'primary', 'Whole trip', f.hash, 'map');
+    top.append(acts); box.append(top);
+    const eps = placeFilter ? [] : f.eps.filter((x) => !hidden.includes(x.ep.id));
     if (!eps.length) return;
     const sec = mk('section', 'shelf', '');
-    sec.append(mk('h2', '', f.title), mk('p', 'sub', f.sub));
+    sec.append(mk('h2', '', f.title));
     const list = mk('div', 'cont', '');
     eps.forEach(({ ep: x, words }) => {
       const c = mk('button', 'cont-card', ''); c.type = 'button';
@@ -1333,9 +1344,7 @@
       c.addEventListener('click', () => { location.hash = '#/e/' + encodeURIComponent(x.id); });
       list.append(c);
     });
-    const go = mk('button', 'ghost wide', f.button); go.type = 'button'; go.dataset.icon = 'calendar-days';
-    go.addEventListener('click', () => { location.hash = f.hash; });
-    sec.append(list, go);
+    sec.append(list);
     box.append(sec);
   }
 
@@ -1352,7 +1361,7 @@
       return;
     }
     renderWelcome(box);
-    if (!placeFilter) renderForTrip(box);
+    renderForTrip(box);
     const shelf = (title, sub) => { const s = mk('section', 'shelf', ''); s.append(mk('h2', '', title)); if (sub) s.append(mk('p', 'sub', sub)); box.append(s); return s; };
     const cont = shown.filter((x) => { const p = percent(x); return p > 0 && p < 100; })
       .sort((a, b) => ((progress[b.id] || {}).t || 0) - ((progress[a.id] || {}).t || 0)).slice(0, 3);
@@ -3246,6 +3255,8 @@
       n.textContent = 'This browser cannot read text aloud. Try Chrome on Android or Safari on iPhone.';
     }
     await loadLibrary();
+    // trips.js loads after this file: wait for it, or a fast start draws an empty Trips page and no trip on Home
+    if (document.readyState === 'loading') await new Promise((r) => { document.addEventListener('DOMContentLoaded', r, { once: true }); });
     updateQueueUi();
     window.addEventListener('hashchange', route);
     window.addEventListener('online', syncOnline); window.addEventListener('offline', syncOnline);

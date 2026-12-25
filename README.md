@@ -30,6 +30,7 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Day view:** the map, then the next stop: when it is, when to leave, **Directions** and **Visited**. Tap the coloured
   squares or a map pin to look at another stop. The whole day is listed below; tap a stop there for everything else.
   Works offline.
+- **Your trip on Home:** the trip you are on, or the next one, is at the top, one tap from **Today's plan**.
 - **Podcasts for today:** on the day and at the top of Home, the episodes that go with today's stops. Before a trip,
   Home shows the next trip's. Everywhere else the newest episodes come first (`added:` in the episode file).
 - **Change plans:** running late, skip the next stop, do another stop first, or add one.
