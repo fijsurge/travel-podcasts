@@ -66,6 +66,9 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
   relay, **Save a calendar file** (and **Add to calendar** under a stop's More choices, as a file or a Google Calendar link)
   adds the plan as it is now, and the sheet says when the plan has changed since. A stop's options can also put it in
   or leave it out of the trip calendar.
+- **Are you there now?** When adding a stop, **Find places near me** lists what is around you; a tap fills in the name,
+  type and pin. It sends your location to Photon or Overpass (OpenStreetMap data). After the first use it runs by
+  itself when you add a stop to today.
 - Place search uses OpenStreetMap data (Photon, then Nominatim), only when you tap Find; a Google Maps link helps with places they don't list.
 
 ## Add an episode

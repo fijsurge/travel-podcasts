@@ -47,7 +47,7 @@
   --danger: #a33a22;
   --st-making: #2a6c8b; --st-waiting: #6b7e88; --st-failed: #b3261e; --st-ready: #3b7d3a;
   --sp0: #2a6c8b; --sp1: #a8452b; --sp2: #4a7c3f; --sp3: #7b4f9a;
-  --k-sight: #2a6c8b; --k-meal: #a8452b; --k-booking: #7b4f9a; --k-travel: #4d5d66; --on-k: #ffffff; /* kinds of stop */
+  --k-sight: #2a6c8b; --k-meal: #a8452b; --k-drinks: #b0246b; --k-booking: #7b4f9a; --k-travel: #4d5d66; --on-k: #ffffff; /* kinds of stop */
   --radius: 14px;
   --tab-h: 58px;
   --serif: "Young Serif", "Iowan Old Style", Georgia, serif;
@@ -70,7 +70,7 @@
     --danger: #ff8c82;
     --st-making: #7db9d8; --st-waiting: #8da0aa; --st-failed: #ff8c82; --st-ready: #7fc27c;
     --sp0: #7db9d8; --sp1: #f0997f; --sp2: #8fc47f; --sp3: #c39ae0;
-    --k-sight: #7db9d8; --k-meal: #f0997f; --k-booking: #c39ae0; --k-travel: #a9bac3; --on-k: #0d1b24;
+    --k-sight: #7db9d8; --k-meal: #f0997f; --k-drinks: #ff8fc0; --k-booking: #c39ae0; --k-travel: #a9bac3; --on-k: #0d1b24;
   }
 }
 
@@ -649,6 +649,9 @@ dialog.map-full[open] { display: flex; flex-direction: column; }
 .sf-q-wrap input:placeholder-shown + .sf-q-clear { display: none; }
 .sf-q-clear:hover { background: var(--line); color: var(--ink); }
 .sf-results { margin-top: 8px; }
+.sf-near { margin: 0 0 16px; }
+.sf-near .sec { margin-top: 0; }
+.sf-near .opt { margin: 0; }
 .sf-map { position: relative; height: 220px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); margin-top: 8px; background: var(--bg); }
 .sg-item label { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
 .sg-item input { width: 22px; height: 22px; flex: none; margin-top: 2px; }
@@ -790,8 +793,8 @@ svg.ico { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: current
 .brief-peek { white-space: pre-wrap; font-size: .9rem; line-height: 1.45; max-height: 40vh; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); margin-top: 8px; }
 
 /* ---------- kinds of stop: one colour and one icon each, everywhere (lookOf and tileEl in trips.js) ---------- */
-.k-sight { --k: var(--k-sight); } .k-meal { --k: var(--k-meal); } .k-booking { --k: var(--k-booking); } .k-travel { --k: var(--k-travel); }
-.k-text-sight { color: var(--k-sight); } .k-text-meal { color: var(--k-meal); } .k-text-booking { color: var(--k-booking); } .k-text-travel { color: var(--k-travel); }
+.k-sight { --k: var(--k-sight); } .k-meal { --k: var(--k-meal); } .k-drinks { --k: var(--k-drinks); } .k-booking { --k: var(--k-booking); } .k-travel { --k: var(--k-travel); }
+.k-text-sight { color: var(--k-sight); } .k-text-meal { color: var(--k-meal); } .k-text-drinks { color: var(--k-drinks); } .k-text-booking { color: var(--k-booking); } .k-text-travel { color: var(--k-travel); }
 .k-tile { flex: none; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 12px; border: 2px solid transparent; background: var(--k); color: var(--on-k); }
 .k-tile svg.ico { width: 1.5rem; height: 1.5rem; }
 .k-tile.small { width: 2.25rem; height: 2.25rem; border-radius: 10px; }

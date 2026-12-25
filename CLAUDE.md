@@ -15,7 +15,7 @@ to a shipped file, so phones pick up the new version.
 
 ## Trips: how a stop looks
 
-- **One colour and one icon for each kind of stop, everywhere:** Sight blue `landmark`, Meal rust `utensils`, Booking purple
+- **One colour and one icon for each kind of stop, everywhere:** Sight blue `landmark`, Meal rust `utensils`, Drinks berry `martini`, Booking purple
   `ticket`, Travel grey `train-front` (`KINDS`, `lookOf()` and `tileEl()` in trips.js; `--k-*` in style.css). Never use
   these colours for anything else, and always show the kind in words nearby. Visited is a green tick, skipped a dashed edge.
 - A reserved meal is a Meal labelled "Booked" (`fixed`), not a Booking. Bookings are shows, tours and tickets.
