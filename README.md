@@ -34,6 +34,9 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Podcasts for today:** on the day and at the top of Home, the episodes that go with today's stops. Before a trip,
   Home shows the next trip's. Everywhere else the newest episodes come first (`added:` in the episode file).
 - **Change plans:** running late, skip the next stop, do another stop first, or add one.
+- **Find a stop** (on a day and on the trip page): search the whole trip by name or type, or show the closest stops
+  (worked out on the phone). It says which day each one is on; **Do it today** makes it the next stop.
+- **Days** (at the end of a day): the row opens on the day shown, with the days around it in view.
 - **Wrong type?** Tap a stop's icon to change it: in the day's list, on the stop itself, or the ringed square at the top.
 - **Edit this day** (below the list): change times in place and move stops up or down.
 - **Order:** a new stop goes where its time fits. With no time, a stop added today goes after the last one you visited.

@@ -1473,6 +1473,58 @@
     showSact();
   }
   const kindTap = (trip, s, cls) => { const b = btn(cls, '', () => openKind(trip, s), 'Change type of ' + s.name + '. Now: ' + KINDS[lookOf(s)].label); b.dataset.icon = 'none'; return b; };
+  // "Today", "Tomorrow", "Yesterday", or the date.
+  function nearDay(trip, i) {
+    const off = Math.round((parseISO(dayDate(trip, i)) - parseISO(todayISO())) / 864e5);
+    return off === 0 ? 'Today' : off === 1 ? 'Tomorrow' : off === -1 ? 'Yesterday' : dayLabel(dayDate(trip, i));
+  }
+  /* Find a stop anywhere in the trip: by name, type or place (spelling need not be right), or by what is closest to
+   * the phone (worked out on the phone; nothing is sent). Before typing it lists what is still to come, soonest first. */
+  function stopScore(s, qw) {
+    const name = plain(s.name).split(' '), rest = plain(kindWords(s).join(' ') + ' ' + s.where + ' ' + s.notes).split(' ');
+    const at = (w) => (name.some((x) => x.startsWith(w)) ? 3 : name.some((x) => x.length > 2 && w.length > 2 && wordClose(w, x)) ? 2 : rest.some((x) => x.startsWith(w)) ? 1 : 0);
+    const hits = qw.map(at);
+    return hits.every(Boolean) ? hits.reduce((a, b) => a + b, 0) / qw.length : 0;
+  }
+  function openFind(trip) {
+    $('sact-title').textContent = 'Find a stop';
+    const box = $('sact-opts'); box.textContent = '';
+    const today = todayISO(), all = trip.days.flatMap((d, di) => {
+      const at = new Map(schedule(d.stops, null).map((r) => [r.s.id, r]));
+      return d.stops.map((s) => ({ s, di, past: dayDate(trip, di) < today || s.status !== 'todo', when: s.status === 'todo' ? whenOf(s, at.get(s.id)).text : s.status === 'done' ? 'Visited' : 'Skipped' }));
+    });
+    const lab = mk('label', 'field', 'Name or type of stop'), inp = mk('input'); inp.type = 'text'; inp.id = 'find-q'; inp.setAttribute('enterkeyhint', 'search'); inp.autocomplete = 'off'; inp.spellcheck = false;
+    lab.append(inp);
+    const near = btn('ghost wide', 'Show the closest stops', async () => {
+      note.textContent = 'Finding where you are\u2026';
+      let at; try { at = await whereAmI(); } catch (e) { note.textContent = e && e.code === 1 ? 'Location is off for this app.' : 'Could not find where you are.'; return; }
+      inp.value = ''; draw(at);
+    });
+    near.dataset.icon = 'locate-fixed';
+    const note = mk('p', 'fine find-note'); note.setAttribute('role', 'status');
+    const list = mk('div', 'find-list');
+    const draw = (at) => {
+      const qw = plain(inp.value).split(' ').filter(Boolean);
+      let hits;
+      if (at) hits = all.filter((x) => hasLoc(x.s)).map((x) => Object.assign({}, x, { d: metres(at, x.s) })).sort((a, b) => a.d - b.d).slice(0, 8);
+      else if (qw.length) hits = all.map((x) => ({ x, n: stopScore(x.s, qw) })).filter((h) => h.n).sort((a, b) => b.n - a.n || a.x.past - b.x.past).map((h) => h.x);
+      else hits = all.filter((x) => !x.past);
+      note.textContent = at ? (hits.length ? 'Closest to you first:' : 'No stops have a map pin yet.') : qw.length ? (hits.length ? plural(hits.length, 'stop') + ' found' : 'No stop like that on this trip.') : hits.length ? 'Still to come:' : 'Nothing still to come.';
+      list.textContent = '';
+      hits.slice(0, 30).forEach(({ s, di, when, d }) => {
+        const b = mk('button', 'opt kind-opt'), w = mk('span', 'find-words'); b.type = 'button'; b.dataset.icon = 'none';
+        const far = d == null ? '' : d < 950 ? Math.max(10, Math.round(d / 10) * 10) + ' m away' : (d / 1000).toFixed(d < 9950 ? 1 : 0) + ' km away';
+        w.append(mk('span', 'st-name', s.name), mk('small', '', [nearDay(trip, di) + ', ' + when, far, kindWords(s).join(' \u00b7 ')].filter(Boolean).join(' \u00b7 ')));
+        b.append(tileEl(s), w);
+        b.addEventListener('click', () => { $('dlg-sact').close(); openStopActs(trip, di, s); });
+        list.append(b);
+      });
+    };
+    inp.addEventListener('input', () => draw());
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } }); // not the sheet's Close
+    box.append(lab, near, note, list);
+    draw(); showSact(); setTimeout(() => inp.focus(), 60); // after ui.js has added the microphone
+  }
   const dayHash = (trip, di) => '#/trip/' + encodeURIComponent(trip.id) + '/day/' + di;
   const longDay = (trip, di) => dayLabel(dayDate(trip, di), { weekday: 'long', day: 'numeric', month: 'long' });
   const plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
@@ -1487,6 +1539,7 @@
     const ti = todayIndex(trip);
     if (ti >= 0) acts.append(btn('btn-sm', 'Today', () => { location.hash = dayHash(trip, ti); }));
     if (canAsk()) acts.append(btn('btn-sm ghost', 'Ask Claude', () => openAsk('change', trip)));
+    if (trip.days.some((d) => d.stops.length)) acts.append(btn('btn-sm ghost', 'Find a stop', () => openFind(trip)));
     acts.append(btn('btn-sm ghost', 'Edit trip', () => openTripForm(trip)));
     head.append(acts);
     box.append(head);
@@ -1613,16 +1666,17 @@
       return;
     }
     const top = mk('div', 'day-top');
-    const line = mk('p', 'day-line');
+    const line = mk('p', ''), lineRow = mk('div', 'day-line');
+    lineRow.append(line, btn('ghost small', 'Find a stop', () => openFind(trip)));
     const mapBox = mk('div', 'day-map'); mapBox.setAttribute('role', 'application'); mapBox.setAttribute('aria-label', 'Map of the day');
     const panel = mk('section', 'day-panel'); panel.setAttribute('aria-label', 'The stop shown');
     const rest = mk('div', 'day-rest');
-    top.append(line, mapBox, panel);
+    top.append(lineRow, mapBox, panel);
     box.append(top, rest);
     const shown = () => day.stops.find((s) => s.id === cur.pick) || todo(day)[0] || null;
     const draw = () => {
       const done = day.stops.filter((s) => s.status === 'done').length;
-      line.textContent = longDay(trip, di) + (day.stops.length ? ' · ' + done + ' of ' + day.stops.length + ' visited' : '');
+      line.textContent = dayLabel(dayDate(trip, di)) + (day.stops.length ? ' · ' + done + ' of ' + day.stops.length + ' visited' : '');
       // Times for what is still to do: from now when it is today, otherwise as planned.
       const plan = new Map(schedule(todo(day), restFrom(trip, di), lastDone(day)).map((r) => [r.s.id, r]));
       const pick = (s) => { cur.pick = s.id; draw(); const t = panel.querySelector('.strip [aria-pressed="true"]'); if (t) t.focus({ preventScroll: true }); window.scrollTo({ top: 0 }); };
@@ -1723,7 +1777,7 @@
   }
   // Below the map and the stop: the whole day, short, with visited stops folded away.
   function drawRest(box, trip, di, plan, redraw) {
-    const day = trip.days[di];
+    const day = trip.days[di], old = box.querySelector('.day-chips'), oldLeft = old && old.scrollLeft;
     box.textContent = '';
     const eps = dayEpisodes(trip, di);
     if (eps.length) {
@@ -1774,10 +1828,15 @@
       box.append(eb);
     }
     if (trip.days.length > 1) {
-      box.append(mk('h2', 'view-h', 'Other days'));
+      const ti = todayIndex(trip), head = mk('div', 'say-row');
+      head.append(mk('h2', 'view-h', 'Days'));
+      if (ti >= 0 && ti !== di) head.append(btn('btn-sm', 'Back to today', () => { location.hash = dayHash(trip, ti); }));
       const chips = mk('div', 'chips day-chips');
-      trip.days.forEach((d, i) => { if (i !== di) chips.append(btn('chip-btn', dayDate(trip, i) === todayISO() ? 'Today' : dayLabel(dayDate(trip, i)), () => { location.hash = dayHash(trip, i); })); });
-      box.append(chips);
+      trip.days.forEach((d, i) => { const b = btn('chip-btn', nearDay(trip, i), () => { if (i !== di) location.hash = dayHash(trip, i); }); b.setAttribute('aria-pressed', String(i === di)); chips.append(b); });
+      box.append(head, chips);
+      // The day shown sits in the middle, so the days around it are in view; a redraw leaves the row where you moved it.
+      const c = chips.getBoundingClientRect(), b = chips.children[di].getBoundingClientRect();
+      chips.scrollLeft = old ? oldLeft : b.left - c.left - (c.width - b.width) / 2;
     }
   }
   // When the day does not go to plan: a few plain choices.
@@ -1946,6 +2005,8 @@
     words.append(when); const kt = kindTap(trip, s, 'kind-btn'); kt.append(tileEl(s, 'large'), mk('span', '', 'Change')); head.append(kt, words); box.append(head);
     if (r && r.late) box.append(iconLine('late', 'alarm-clock', 'You may be about ' + r.late + ' min late.'));
     else if (s.fixed && s.status === 'todo') box.append(iconLine('booked-note', 'ticket', s.kind === 'travel' ? 'The time is set. Be on time.' : 'This is booked. Be on time.'));
+    const ti = todayIndex(trip);
+    if (cur.page !== 'day' || cur.day !== di) box.append(iconLine('stop-day', 'calendar-days', (nearDay(trip, di) === dayLabel(dayDate(trip, di)) ? '' : nearDay(trip, di) + ', ') + longDay(trip, di)));
     const pn = notesEl(s, true); if (pn) box.append(pn);
     if (s.notes) box.append(mk('p', 'tr-notes', s.notes));
     const fc = facesEl(s); if (fc) box.append(fc);
@@ -1961,6 +2022,15 @@
     const lis = listenFor(trip, s); if (lis) grid.append(listenBtn(lis));
     box.append(grid);
     const opt = (into, icon, text, sub, fn) => { const b = mk('button', 'opt'); b.type = 'button'; b.dataset.icon = icon; b.append(mk('span', '', text)); if (sub) b.append(mk('small', '', sub)); b.addEventListener('click', done(fn)); into.append(b); };
+    if (ti >= 0 && ti !== di && s.status !== 'done' && !s.fixed) opt(box, 'sun', 'Do it today', 'Makes it your next stop', () => {
+      cur.pick = null;
+      commit(trip, s.name + ' is next today.', () => {
+        const x = findStop(trip, s.id), y = x && trip.days[x.d].stops[x.i]; if (!y) return;
+        y.time = ''; y.part = ''; y.status = 'todo'; y.at = null;
+        const list = trip.days[ti].stops, at = list.findIndex((z) => z.status === 'todo');
+        placeStop(trip, y, ti, at < 0 ? list.length : at);
+      });
+    });
     opt(box, 'pencil', 'Edit details', 'Notes, place, length', () => openStopForm(trip, di, s));
     const extra = mk('div', 'so-extra'); extra.hidden = true;
     if (prev) opt(extra, legIcon(s), 'How to get there', 'Walk, bus, taxi, car or bike', () => openLeg(trip, prev, s));

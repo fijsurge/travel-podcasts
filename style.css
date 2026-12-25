@@ -820,7 +820,15 @@ svg.ico { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: current
 /* a day: the map, the stop that matters now, then the whole day */
 .day-top { display: flex; flex-direction: column; margin-top: -8px; min-height: calc(100dvh - var(--tab-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 56px - 60px); }
 body.has-mini .day-top { min-height: calc(100dvh - var(--tab-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 56px - 128px); }
-.day-line { margin: 0; padding: 4px 0 8px; font-weight: 650; }
+.day-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 0 8px; font-weight: 650; }
+.day-line p { margin: 0; }
+.day-line button { flex: none; }
+.find-list { display: grid; gap: 8px; }
+.find-list .opt { margin: 0; }
+.find-words { display: grid; gap: 2px; min-width: 0; }
+.kind-opt .find-words small { margin: 0; }
+.find-note { margin: 10px 0 8px; }
+.say-row .btn-sm { margin-left: auto; }
 .day-map .leaflet-bottom { margin-bottom: 22px; }
 .day-map.full .leaflet-bottom { margin-bottom: env(safe-area-inset-bottom); }
 .day-map.offline { flex: none; min-height: 0; padding: 16px 16px 38px; }
