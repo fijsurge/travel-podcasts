@@ -45,7 +45,7 @@
     [/^(delete|clear the queue|remove)/i, 'trash-2'], [/^(edit|rename)/i, 'pencil'],
     [/new trip|new playlist|new episode|add a stop|add an episode|^add\b|^＋/i, 'plus'],
     [/^(play|listen|resume)/i, 'play'], [/^pause/i, 'pause'], [/test this voice/i, 'volume-2'],
-    [/^website/i, 'globe'], [/^book\b/i, 'ticket'], [/look it up|^find|search/i, 'search'],
+    [/^back to today/i, 'sun'], [/^website/i, 'globe'], [/^book\b/i, 'ticket'], [/look it up|^find|search/i, 'search'],
     [/^today/i, 'sun'], [/day view|day by day/i, 'calendar-days'],
     [/^more\b/i, 'ellipsis'], [/details|read all|see all/i, 'list'],
     [/check again|newest version|update now|refresh/i, 'refresh-cw'],
