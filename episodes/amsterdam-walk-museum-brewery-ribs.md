@@ -4,6 +4,7 @@ place: Amsterdam
 format: walk
 series: Amsterdam
 order: 2
+added: 2026-11-09
 blurb: An all-day walk through the museum quarter and De Pijp, from the Rijksmuseum to the Heineken rooftop tour and a ribs dinner at Cafe de Klos, with art, architecture, a few dark corners and a champagne break. Allow a full day with long pauses.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

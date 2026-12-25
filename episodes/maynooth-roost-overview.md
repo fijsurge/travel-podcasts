@@ -4,6 +4,7 @@ place: The roost in maynooth, county Kildare Ireland
 format: overview
 series: Kildare
 order: 3
+added: 2026-12-24
 blurb: A quick briefing on a big town pub in Maynooth, what a small dig found beneath it, and the castle, canal and college story around it.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

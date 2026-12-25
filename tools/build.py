@@ -6,6 +6,7 @@ Episode format (see README.md):
   title: The Story of X
   place: X
   order: 3
+  added: 2026-12-24                   (the day it was added: newest are listed first; filled in if left out)
   blurb: One sentence shown on the library card.
   format: overview (10 to 15 min briefing), walk (stop-by-stop walking tour) or deep (long deep dive). Default deep.
   series: optional name that groups variants of the same topic.
@@ -24,6 +25,7 @@ Episode format (see README.md):
 The same rules are implemented in the browser (app.js: parseEpisode) so that
 pasted episodes behave identically.
 """
+import datetime
 import hashlib
 import json
 import re
@@ -186,6 +188,7 @@ def parse_episode(raw: str, slug: str):
         "maps": [h.strip() for h in meta.get("maps", "").split("|") if h.strip()],
         "placeIds": [h.strip() for h in meta.get("placeids", "").split("|")] if meta.get("placeids", "").strip() else [],
         "order": float(meta.get("order", 999)),
+        "added": meta.get("added", ""),
         "words": words,
         "minutes": max(1, round(words / WPM)),
         "notes": notes,
@@ -209,6 +212,10 @@ def main():
         eps.append(ep)
     eps.sort(key=lambda e: (e["order"], e["title"]))
     out = ROOT / "library.json"
+    # No "added" line: keep the day the last build gave it, or use today for a new episode.
+    before = {e["id"]: e.get("added") for e in json.loads(out.read_text(encoding="utf-8"))["episodes"]} if out.exists() else {}
+    for e in eps:
+        e["added"] = e["added"] or before.get(e["id"]) or datetime.date.today().isoformat()
     out.write_text(json.dumps({"episodes": eps}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     for e in eps:
         print(f"{e['id']}: {len(e['chapters'])} chapters, ~{e['minutes']} min, {len(e['sources'])} sources")

@@ -116,6 +116,7 @@
   function save(trip) {
     if (trip) trip.updated = Date.now();
     if (!store.set('tp.trips', trips)) showToast('This phone has no free storage for that change.');
+    window.dispatchEvent(new Event('tp-trips')); // Home shows this trip's episodes
     syncSoon(1500);
   }
   const tripById = (id) => trips.find((t) => t.id === id);
@@ -501,6 +502,7 @@
     if (undoSnap && (undoSnap.all || undoSnap.id === t.id)) undoSnap = null; // undo would now undo the other phone's work too
     store.set('tp.trips', trips);
     sync.changed = true;
+    window.dispatchEvent(new Event('tp-trips'));
   }
   async function runSync() {
     if (sync.busy) { sync.again = true; return; }
@@ -517,7 +519,7 @@
       for (const t of trips.slice()) {
         const rec = syncRecs[t.id], dirty = !rec || asText(t) !== rec.base, rsha = remote.get(t.id);
         if (rec && !rsha) { // deleted on the other phone
-          if (!dirty) { trips = trips.filter((x) => x.id !== t.id); delete syncRecs[t.id]; store.set('tp.trips', trips); sync.changed = true; continue; }
+          if (!dirty) { trips = trips.filter((x) => x.id !== t.id); delete syncRecs[t.id]; store.set('tp.trips', trips); sync.changed = true; window.dispatchEvent(new Event('tp-trips')); continue; }
           delete syncRecs[t.id];
         }
         if (rec && rsha && rsha !== rec.sha) { // saved on the other phone
@@ -1018,7 +1020,48 @@
   function tripEpisodes(trip) {
     const by = new Map();
     trip.days.forEach((d) => d.stops.forEach((s) => { const x = listenFor(trip, s); if (x) { const e = by.get(x.ep.id) || { ep: x.ep, n: 0 }; e.n++; by.set(x.ep.id, e); } }));
-    return [...by.values()].sort((a, b) => b.n - a.n);
+    return [...by.values()].sort((a, b) => b.n - a.n)
+      .concat(areaOverviews(trip.days.flatMap((d) => d.stops)).filter((ep) => !by.has(ep.id)).map((ep) => ({ ep, n: 0 })));
+  }
+  const BEFORE = 'Play before you go out';
+  const NEAR_AREA = 25000; // metres: an episode about a place this close to a stop belongs with it
+  function aroundStops(ep, stops) {
+    const c = T.centreOf(ep);
+    return !!c && stops.some((s) => hasLoc(s) && metres(s, { lat: c[0], lon: c[1] }) < NEAR_AREA);
+  }
+  // Overviews of the places these stops are in: to play before going out.
+  const areaOverviews = (stops) => T.episodes().filter((e) => T.formatOf(e) === 'overview' && T.isPrimary(e) && aroundStops(e, stops));
+  // What to play on a day: [{ ep, words }]. Tours that pass its stops first (those with stops still to come on top), then overviews.
+  function dayEpisodes(trip, di) {
+    const by = new Map(), stops = trip.days[di].stops;
+    stops.forEach((s) => { const x = listenFor(trip, s); if (x) { if (!by.has(x.ep.id)) by.set(x.ep.id, { ep: x.ep, ss: [] }); by.get(x.ep.id).ss.push(s); } });
+    const left = (x) => x.ss.some((s) => s.status === 'todo');
+    return [...by.values()].sort((a, b) => left(b) - left(a))
+      .map(({ ep, ss }) => ({ ep, words: ss[0].name + (ss.length > 1 ? ' and ' + (ss.length - 1) + ' more' : '') }))
+      .concat(areaOverviews(stops).filter((e) => !by.has(e.id)).map((ep) => ({ ep, words: BEFORE })));
+  }
+  // For Home: the trip under way (or the next one), the way to its pages, and its episodes: today's, else the whole trip's.
+  const tripsNow = () => trips.filter((t) => todayIndex(t) >= 0);
+  const tripNext = () => trips.filter((t) => t.start > todayISO()).sort((a, b) => a.start.localeCompare(b.start))[0] || null;
+  function listenNow() {
+    const now = tripsNow(), t = now.find((x) => dayEpisodes(x, todayIndex(x)).length) || now[0] || tripNext();
+    if (!t) return null;
+    const di = todayIndex(t), hash = '#/trip/' + encodeURIComponent(t.id);
+    const f = { name: t.name, when: di >= 0 ? longDay(t, di) : tripDates(t), hash, today: di >= 0 ? dayHash(t, di) : '' };
+    f.eps = di >= 0 ? dayEpisodes(t, di) : [];
+    f.title = 'Podcasts for today';
+    if (!f.eps.length) {
+      f.title = di >= 0 ? 'Podcasts for this trip' : 'Podcasts for your next trip';
+      f.eps = tripEpisodes(t).map(({ ep, n }) => ({ ep, words: n ? coversWords(n) : BEFORE }));
+    }
+    return f;
+  }
+  const coversWords = (n) => 'covers ' + n + ' of your stops';
+  // Tells whether an episode goes with the trip under way, or the next one when there is none.
+  function onTrip() {
+    const now = tripsNow(), next = tripNext(), list = now.length ? now : next ? [next] : [];
+    const stops = list.flatMap((t) => t.days.flatMap((d) => d.stops)), ids = new Set(list.flatMap((t) => tripEpisodes(t).map((x) => x.ep.id)));
+    return (e) => ids.has(e.id) || aroundStops(e, stops);
   }
 
   /* ---------- maps ---------- */
@@ -1486,7 +1529,7 @@
     const box = $('sact-opts'); box.textContent = '';
     tripEpisodes(trip).forEach(({ ep, n }) => {
       const b = mk('button', 'opt'); b.type = 'button'; b.dataset.icon = 'headphones';
-      b.append(mk('span', '', ep.title), mk('small', '', (ep.minutes ? ep.minutes + ' min · ' : '') + 'covers ' + n + ' of your stops'));
+      b.append(mk('span', '', ep.title), mk('small', '', (ep.minutes ? ep.minutes + ' min · ' : '') + (n ? coversWords(n) : BEFORE)));
       b.addEventListener('click', () => { $('dlg-sact').close(); location.hash = '#/e/' + encodeURIComponent(ep.id); });
       box.append(b);
     });
@@ -1663,6 +1706,18 @@
   function drawRest(box, trip, di, plan, redraw) {
     const day = trip.days[di];
     box.textContent = '';
+    const eps = dayEpisodes(trip, di);
+    if (eps.length) {
+      box.append(mk('h2', 'view-h', dayDate(trip, di) === todayISO() ? 'Podcasts for today' : 'Podcasts for this day'));
+      const list = mk('div', 'day-eps');
+      eps.forEach(({ ep, words }) => {
+        const b = mk('button', 'opt'); b.type = 'button'; b.dataset.icon = 'headphones';
+        b.append(mk('span', '', ep.title), mk('small', '', ep.minutes + ' min · ' + words));
+        b.addEventListener('click', () => { location.hash = '#/e/' + encodeURIComponent(ep.id); });
+        list.append(b);
+      });
+      box.append(list);
+    }
     if (day.stops.length) {
       const h = mk('div', 'say-row');
       h.append(mk('h2', 'view-h', 'The whole day'), T.speakBtn(() => {
@@ -2913,5 +2968,5 @@
   setInterval(() => { if (tripsVisible() && !document.hidden) runSync(); else drawSync(); }, 60000);
   syncSoon(3000);
 
-  window.TPTrips = { route, backHash, _test: { tripBrief, slidePrompt, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
+  window.TPTrips = { route, backHash, listenNow, onTrip, _test: { tripBrief, slidePrompt, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
 })();

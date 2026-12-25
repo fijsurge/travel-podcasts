@@ -4,6 +4,7 @@ place: Leixlip, County Kildare
 format: walk
 series: Leixlip
 order: 1
+added: 2026-12-22
 blurb: A short walk through a Kildare town named by Vikings for a waterfall that is gone, with a brewing family, a castle and a very good bet about salmon.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

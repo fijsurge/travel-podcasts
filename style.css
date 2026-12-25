@@ -141,6 +141,9 @@ body.v-player main { padding-bottom: 28px; }
 /* Home shelves */
 .shelf { margin: 22px 0 0; }
 .shelf h2 { font: 400 1.25rem/1.3 var(--serif); margin: 0; }
+.home-trip + .shelf h2 { margin-bottom: 8px; }
+.home-trip-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.home-trip-acts > button { flex: 1 1 auto; min-height: 52px; }
 .shelf .sub { color: var(--muted); font-size: .9rem; margin: 0 0 10px; }
 .tiles {
   display: flex; gap: 14px; overflow-x: auto; margin: 0 -16px; padding: 4px 16px 10px;
@@ -165,7 +168,7 @@ body.v-player main { padding-bottom: 28px; }
 }
 .cont-card .cover { width: 76px; }
 .cont-card .c-title { font: 400 1.1rem/1.25 var(--serif); }
-.cont-card .c-sub { color: var(--muted); font-size: .88rem; margin-top: 2px; }
+.cont-card .c-sub { color: var(--muted); font-size: .95rem; margin-top: 2px; }
 .cont-card .progress { height: 4px; margin-top: 8px; background: var(--line); border-radius: 2px; overflow: hidden; }
 .cont-card .progress div { height: 100%; background: var(--signal); }
 .empty { padding: 28px 8px; text-align: center; color: var(--muted); }
@@ -856,6 +859,8 @@ html .day-panel .dp-time, html .so-head .dp-time { line-height: 1.2; }
 .day-rest .say-row .view-h { flex: 1; margin: 0; }
 .visited-fold { width: 100%; min-height: 48px; border: 0; border-radius: 14px; background: color-mix(in srgb, var(--st-ready) 18%, var(--surface)); font-weight: 650; }
 .day-rows { gap: 8px; }
+.day-eps { display: grid; gap: 8px; margin: 10px 0 18px; }
+.day-eps .opt { margin: 0; }
 .day-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px; text-align: left; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
 .dr-words { flex: 1; min-width: 0; display: grid; }
 .dr-when { font-weight: 800; }

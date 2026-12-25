@@ -4,6 +4,7 @@ place: Chicago Itinerary
 format: walk
 series: Chicago Itinerary
 order: 2
+added: 2026-11-15
 blurb: A four-stop walk in two pieces, from the Loop's elevated trains and a 1935 pub at lunchtime to Wacker Drive and the LaSalle Street Bridge in the evening.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

@@ -4,6 +4,7 @@ place: Maynooth, County Kildare
 format: walk
 series: Kildare
 order: 1
+added: 2026-12-13
 blurb: A three-stop winter walk around a grand Georgian estate beside the River Rye, told like a true crime documentary, with a ghostly canal lock, a wizard earl and an Irish Christmas candle.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

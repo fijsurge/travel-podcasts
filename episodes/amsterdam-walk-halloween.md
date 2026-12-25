@@ -4,6 +4,7 @@ place: Amsterdam
 format: walk
 series: Amsterdam
 order: 1
+added: 2026-11-09
 blurb: A six-stop walk after dark from the Weeping Tower to the House with the Heads, with legends and ghost stories kept strictly apart from the documented history. Allow about two and a half hours, with a champagne stop.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george
