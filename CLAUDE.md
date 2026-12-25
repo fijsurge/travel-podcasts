@@ -21,6 +21,7 @@ to a shipped file, so phones pick up the new version.
 - A reserved meal is a Meal labelled "Booked" (`fixed`), not a Booking. Bookings are shows, tours and tickets.
 - **The day view shows one stop at a time:** map, then the next stop with Directions and Visited, then the whole day as short rows.
   A new action on a stop goes in its sheet (`openStopActs`), a new trip job in "Calendar, slides and more", not on the page.
+- Tapping a stop's icon changes its type (`openKind`).
 - Reordering and time changes live behind "Edit this day".
 
 ## Accessibility: reading and writing ease (applies to every change)
