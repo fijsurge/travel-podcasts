@@ -29,8 +29,10 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **The trip page** has one card for each day. Calendar, slides, checks and backups are under **Calendar, slides and more**.
 - **How far along you are:** once the trip starts, a card at the top of the trip page says where you are ("Galway, night 2 of 3"), shows the
   places you stay as a path, names the next move, and counts what you have visited so far. Tap **Day 5** to see "Day 5 of 10".
-- **Where you stay:** tap it on the card, or under **Calendar, slides and more**. Pick each town and its nights. An itinerary you bring
-  in fills this in for you. Update the app on both phones first: an older version can drop these towns when it saves a trip.
+  Where you are also shows on Home and at the top of each day; tap it there to see the whole trip.
+- **Where you stay:** the app works out your towns from the addresses in the plan. To change them, tap **Check where you stay** on
+  the card, or go to **Calendar, slides and more**. Pick each town and its nights. An itinerary you bring in can fill this in too.
+  Update the app on both phones first: an older version can drop these towns when it saves a trip.
 - **Get ready to move:** the day before you change towns, or go home, the card opens a packing sheet. It lists what to keep on top, worked
   out from your plan (days of clothes, booked dinners, tickets, the journey), what the weather there calls for, and things to tick.
   The forecast (Open-Meteo) covers about the next two weeks; the last one is kept for when you are offline. **Change the list** adds or
