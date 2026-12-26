@@ -31,6 +31,9 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
   places you stay as a path, names the next move, and counts what you have visited so far. Tap **Day 5** to see "Day 5 of 10".
 - **Where you stay:** tap it on the card, or under **Calendar, slides and more**. Pick each town and its nights. An itinerary you bring
   in fills this in for you. Update the app on both phones first: an older version can drop these towns when it saves a trip.
+- **Get ready to move:** the day before you change towns, or go home, the card opens a packing sheet. It lists what to keep on top, worked
+  out from your plan (days of clothes, booked dinners, tickets, the journey), and things to tick. **Change the list** adds or
+  removes things. Both phones share the ticks. It is also under **Calendar, slides and more**.
 - **Day view:** the map, then the next stop: when it is, when to leave, **Directions** and **Visited**. Tap the coloured
   squares or a map pin to look at another stop. The whole day is listed below; tap a stop there for everything else.
   Works offline.
