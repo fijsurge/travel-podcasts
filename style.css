@@ -861,9 +861,10 @@ svg.ico { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: current
 .pg-path.list b { overflow-wrap: anywhere; }
 .pg-path.list .nights { display: block; }
 .pg.move { border: 3px solid var(--signal); }
-#pack-top { display: grid; gap: 10px; }
-#pack-top p { margin: 0; overflow-wrap: anywhere; }
-#pack-top .sec { margin-top: 10px; }
+#pack-top, #pack-wx { display: grid; gap: 10px; }
+#pack-wx[hidden] { display: none; }
+:is(#pack-top, #pack-wx) p { margin: 0; overflow-wrap: anywhere; }
+:is(#pack-top, #pack-wx) .sec { margin-top: 10px; }
 #pack-list { list-style: none; margin: 4px 0; padding: 0; }
 #pack-list li { display: flex; align-items: center; gap: 12px; min-height: 48px; border-bottom: 1px solid var(--line); }
 #pack-list li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

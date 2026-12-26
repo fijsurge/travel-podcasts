@@ -1823,7 +1823,72 @@
     plan.forEach((x) => top.append(labelLine(x.icon, x.text)));
     $('pack-new').value = '';
     drawPack();
+    drawWeather(trip, m);
     $('dlg-pack').showModal();
+  }
+  /* The forecast for the next town (Open-Meteo: free, no key). It is sent only a rounded place, never the trip or its
+   * dates, and the last forecast for each place is kept on the phone for when there is no connection. */
+  const WX_DAYS = 16, WX_FRESH = 3 * 36e5, WX_KEEP = 4 * 864e5;
+  const inF = () => /-US\b/i.test(navigator.language || '');
+  const degrees = (c) => Math.round(inF() ? c * 9 / 5 + 32 : c);
+  // Where the town is: a pinned stop with the town in its address, else the town looked up by name, else the middle of the pins.
+  async function townAt(trip, m) {
+    const pins = trip.days.slice(m.day, m.day + m.n).flatMap((d) => d.stops).filter(hasLoc), name = m.name.toLowerCase();
+    const inTown = pins.find((s) => s.where.toLowerCase().split(',').some((x) => x.replace(/\S*\d\S*/g, '').trim() === name));
+    if (inTown) return inTown;
+    const mid = (k) => pins.map((s) => s[k]).sort((a, b) => a - b)[Math.floor(pins.length / 2)];
+    const near = pins.length ? { lat: mid('lat'), lon: mid('lon') } : trip.days.flatMap((d) => d.stops).find(hasLoc) || null;
+    try { const hit = (await photon(m.name, near)).find((x) => wordClose(plain(m.name), plain(x.name))); if (hit) return hit; } catch (e) { /* no search: use the pins */ }
+    return pins.length ? near : null;
+  }
+  async function forecast(trip, m) {
+    const saved = store.get('tp.weather', {}) || {}, key = m.name.toLowerCase() + '|' + trip.id, old = saved[key];
+    if (old && Date.now() - old.at < WX_FRESH) return old;
+    try {
+      const at = await townAt(trip, m); if (!at) throw new Error('no place');
+      const d = (await getJson('https://api.open-meteo.com/v1/forecast?latitude=' + at.lat.toFixed(1) + '&longitude=' + at.lon.toFixed(1) +
+        '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,snowfall_sum,wind_speed_10m_max,uv_index_max&timezone=auto&forecast_days=' + WX_DAYS)).daily;
+      const days = d.time.map((date, i) => ({ date, hi: num(d.temperature_2m_max[i]), lo: num(d.temperature_2m_min[i]), mm: num(d.precipitation_sum[i]) || 0, rain: num(d.precipitation_probability_max[i]), snow: num(d.snowfall_sum[i]) || 0, wind: num(d.wind_speed_10m_max[i]) || 0, uv: num(d.uv_index_max[i]) || 0 })).filter((x) => x.hi != null && x.lo != null);
+      const keep = Object.fromEntries(Object.entries(saved).filter(([, v]) => v && Date.now() - v.at < WX_KEEP));
+      keep[key] = { at: Date.now(), days }; store.set('tp.weather', keep);
+      return keep[key];
+    } catch (e) { return old && Date.now() - old.at < WX_KEEP ? old : null; }
+  }
+  // What to pack for these days: [{ icon, text }], the weather itself first.
+  function wearFor(days) {
+    const ico = window.TPUI.ico, out = [], lo = Math.min(...days.map((d) => d.lo)), hi = Math.max(...days.map((d) => d.hi));
+    const snow = days.filter((d) => d.snow >= 1), wet = days.filter((d) => d.mm >= 1 && (d.rain == null || d.rain >= 50) && !snow.includes(d));
+    const which = (l) => { const n = l.map((d) => dayLabel(d.date, { weekday: 'long' })); return l.length === days.length && l.length > 1 ? 'every day' : l.length > 3 ? 'on ' + l.length + ' days' : n.length > 1 ? n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1] : n[0]; };
+    out.push({ icon: ico('cloud-sun'), text: 'Weather: ' + degrees(lo) + ' to ' + degrees(hi) + '\u00b0' + (inF() ? 'F' : 'C') + (snow.length ? ', with snow' : wet.length ? ', with some rain' : ', mostly dry') });
+    if (snow.length) out.push({ icon: ico('snowflake'), text: 'Warm boots: snow is likely ' + which(snow) });
+    if (wet.length) out.push({ icon: ico('umbrella'), text: 'Rain coat: rain is likely ' + which(wet) });
+    if (hi <= 7) out.push({ icon: ico('thermometer'), text: 'Warm coat: bring a hat and gloves too' });
+    else if (hi <= 15) out.push({ icon: ico('thermometer'), text: 'Warm layers: it stays cool all day' });
+    else if (lo <= 12) out.push({ icon: ico('thermometer'), text: 'One warm layer: mornings and evenings are cool' });
+    if (hi >= 24) out.push({ icon: ico('shirt'), text: 'Light clothes: it gets warm' });
+    if (days.some((d) => d.uv >= 6)) out.push({ icon: ico('sun'), text: 'Sun cream: the sun is strong' });
+    const windy = days.filter((d) => d.wind >= 50);
+    if (windy.length) out.push({ icon: ico('wind'), text: 'Windproof coat: strong wind ' + which(windy) });
+    return out;
+  }
+  async function drawWeather(trip, m) {
+    const box = $('pack-wx'), mine = pk; box.textContent = ''; box.hidden = m.home;
+    if (m.home) return;
+    const say = (t) => box.append(mk('p', 'fine', t));
+    box.append(mk('h3', 'sec', 'For the weather'));
+    const last = dayDate(trip, m.day + m.n), first = [dayDate(trip, m.day), todayISO()].sort()[1];
+    if (first > addDays(todayISO(), WX_DAYS - 1)) { say('The forecast comes about two weeks before.'); return; }
+    say('Looking at the forecast\u2026');
+    const f = await forecast(trip, m);
+    if (pk !== mine) return; // another list was opened meanwhile
+    box.lastChild.remove();
+    const days = f ? f.days.filter((d) => d.date >= first && d.date <= last) : [];
+    if (!days.length) { say(T.online() ? 'No forecast just now. Try again later.' : 'You are offline. The forecast shows when you are back online.'); return; }
+    wearFor(days).forEach((x) => box.append(labelLine(x.icon, x.text)));
+    if (Date.now() - f.at > WX_FRESH) say('Saved ' + dayLabel(iso(new Date(f.at)), { weekday: 'long' }) + '. It updates when you are online.');
+    else if (first > addDays(todayISO(), 6)) say('This may change. Look again the day before.');
+    const by = mk('p', 'fine'), a = mk('a', '', 'Open-Meteo'); a.href = 'https://open-meteo.com/'; a.target = '_blank'; a.rel = 'noopener';
+    by.append('Forecast from ', a, '.'); box.append(by);
   }
   // Every tick is saved at once. The trip is looked up each time, as a sync may have replaced it.
   function setPack(change) {
@@ -2622,7 +2687,7 @@
       box.lastChild.disabled = waiting;
     }
     opt('Calendar', trip.cal && trip.cal.on ? 'On for this trip' : 'Put this trip in your calendar', () => openCal(trip));
-    const mv = movesOf(trip).find((m) => dayDate(trip, m.day) >= todayISO());
+    const mv = progressOf(trip, Math.round((parseISO(todayISO()) - parseISO(trip.start)) / 864e5)).move || movesOf(trip).find((m) => dayDate(trip, m.day) > todayISO());
     if (mv) opt(moveWords(mv), (mv.home ? '' : 'To ' + mv.name + ', ') + dayLabel(dayDate(trip, mv.day), { weekday: 'long', day: 'numeric', month: 'long' }), () => openPack(trip, mv));
     if (nightsOf(trip)) opt('Where you stay', legsOf(trip).filter((l) => l.name).map((l) => l.name).join(', ') || 'Choose the town for each night', () => openStays(trip));
     opt('Slides', 'Before the trip, or what we did', () => openSlides(trip));
@@ -3816,5 +3881,5 @@
   // Photos whose stop is gone from every trip (and from Recently deleted) are cleared after a while.
   setTimeout(() => P.sweep([...trips, ...binList().map((x) => x.trip)].flatMap((t) => (t.days || []).flatMap((d) => (d.stops || []).map((s) => s.id)))).catch(() => {}), 15000);
 
-  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan } };
+  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan, wearFor } };
 })();
