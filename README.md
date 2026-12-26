@@ -34,7 +34,7 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
   the card, or go to **Calendar, slides and more**. Pick each town and its nights. An itinerary you bring in can fill this in too.
   Update the app on both phones first: an older version can drop these towns when it saves a trip.
 - **Get ready to move:** tap **See what to pack** on the card at any time. The day before you change towns, or go home, it becomes the
-  card's main button. The packing sheet lists what to keep on top, worked
+  card's main button. The day you move also shows it at the top of its own page. The packing sheet lists what to keep on top, worked
   out from your plan (days of clothes, booked dinners, tickets, the journey), what the weather there calls for, and things to tick.
   The forecast (Open-Meteo) covers about the next two weeks; the last one is kept for when you are offline. **Change the list** adds or
   removes things. Both phones share the ticks. It is also under **Calendar, slides and more**.

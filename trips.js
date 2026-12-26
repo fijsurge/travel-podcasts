@@ -1831,14 +1831,38 @@
     $('pack-title').textContent = moveWords(m);
     $('pack-sub').textContent = m.home ? '' : 'To ' + m.name + ', ' + dayLabel(dayDate(trip, m.day), { weekday: 'long', day: 'numeric', month: 'long' }) + '.';
     $('pack-sub').hidden = m.home;
-    const top = $('pack-top'), plan = packPlan(trip, m); top.textContent = '';
+    fillPack($('pack-top'), trip, m);
+    $('pack-new').value = '';
+    drawPack();
+    const mine = pk;
+    drawWeather($('pack-wx'), trip, m, () => pk === mine);
+    $('dlg-pack').showModal();
+  }
+  function fillPack(top, trip, m) {
+    const plan = packPlan(trip, m); top.textContent = '';
     if (m.n === 1) top.append(labelLine(window.TPUI.ico('backpack'), 'Just one night: pack a small bag. Leave the suitcase shut.'));
     if (plan.length) top.append(mk('h3', 'sec', m.home ? 'Your journey' : 'Keep on top'));
     plan.forEach((x) => top.append(labelLine(x.icon, x.text)));
-    $('pack-new').value = '';
-    drawPack();
-    drawWeather(trip, m);
-    $('dlg-pack').showModal();
+  }
+  // On the day you move, the same suggestions are on the day's own page, open until you are packed or hide them.
+  function packOnDay(trip, di) {
+    const m = movesOf(trip).find((x) => x.day === di), away = di - atNow(trip);
+    if (!m || away < 0 || (!away && nowMin() >= 15 * 60)) return null;
+    const id = trip.days[di].id, packed = allPacked(trip, di);
+    const show = (on) => { store.set('tp.pack.hide', on ? '' : id); render(); };
+    if (packed || store.get('tp.pack.hide', '') === id) {
+      return packed ? btn('ghost wide day-pack-row', 'Packed. See the packing list', () => openPack(trip, m)) : btn('ghost wide day-pack-row', 'Show what to pack', () => show(true));
+    }
+    const box = mk('section', 'pg move day-pack'), top = mk('div', 'pg-top'), head = mk('div'), plan = mk('div', 'pack-lines'), wx = mk('div', 'pack-lines');
+    box.setAttribute('aria-label', 'What to pack');
+    head.append(mk('h2', '', m.home ? 'Pack for home' : 'Pack for ' + m.name));
+    top.append(head, T.speakBtn(() => [...box.querySelectorAll('h2, h3, p')].map((x) => x.textContent + (/[.!]$/.test(x.textContent) ? '' : '.')).join(' '), 'Read this aloud'));
+    fillPack(plan, trip, m);
+    wx.setAttribute('aria-live', 'polite');
+    const hide = btn('ghost wide', 'Hide what to pack', () => show(false)); hide.dataset.icon = 'x';
+    box.append(top, wx, plan, btn('primary wide', 'Open the packing list', () => openPack(trip, m)), hide);
+    drawWeather(wx, trip, m, () => box.isConnected);
+    return box;
   }
   /* The forecast for the next town (Open-Meteo: free, no key). It is sent only a rounded place, never the trip or its
    * dates, and the last forecast for each place is kept on the phone for when there is no connection. */
@@ -1854,9 +1878,11 @@
     try { const hit = (await photon(m.name, near)).find((x) => wordClose(plain(m.name), plain(x.name))); if (hit) return hit; } catch (e) { /* no search: use the pins */ }
     return pins.length ? near : null;
   }
+  let wxFailed = 0;
   async function forecast(trip, m) {
     const saved = store.get('tp.weather', {}) || {}, key = m.name.toLowerCase() + '|' + trip.id, old = saved[key];
-    if (old && Date.now() - old.at < WX_FRESH) return old;
+    if (old && (Date.now() - old.at < WX_FRESH || Date.now() - wxFailed < 6e4)) return old;
+    if (Date.now() - wxFailed < 6e4) return null; // a page drawn again must not keep asking
     try {
       const at = await townAt(trip, m); if (!at) throw new Error('no place');
       const d = (await getJson('https://api.open-meteo.com/v1/forecast?latitude=' + at.lat.toFixed(1) + '&longitude=' + at.lon.toFixed(1) +
@@ -1865,7 +1891,7 @@
       const keep = Object.fromEntries(Object.entries(saved).filter(([, v]) => v && Date.now() - v.at < WX_KEEP));
       keep[key] = { at: Date.now(), days }; store.set('tp.weather', keep);
       return keep[key];
-    } catch (e) { return old && Date.now() - old.at < WX_KEEP ? old : null; }
+    } catch (e) { wxFailed = Date.now(); return old && Date.now() - old.at < WX_KEEP ? old : null; }
   }
   // What to pack for these days: [{ icon, text }], the weather itself first.
   function wearFor(days) {
@@ -1884,8 +1910,8 @@
     if (windy.length) out.push({ icon: ico('wind'), text: 'Windproof coat: strong wind ' + which(windy) });
     return out;
   }
-  async function drawWeather(trip, m) {
-    const box = $('pack-wx'), mine = pk; box.textContent = ''; box.hidden = m.home;
+  async function drawWeather(box, trip, m, alive) { // alive: false once the box is no longer on screen
+    box.textContent = ''; box.hidden = m.home;
     if (m.home) return;
     const say = (t) => box.append(mk('p', 'fine', t));
     box.append(mk('h3', 'sec', 'For the weather'));
@@ -1893,7 +1919,7 @@
     if (first > addDays(todayISO(), WX_DAYS - 1)) { say('The forecast comes about two weeks before.'); return; }
     say('Looking at the forecast\u2026');
     const f = await forecast(trip, m);
-    if (pk !== mine) return; // another list was opened meanwhile
+    if (!alive()) return;
     box.lastChild.remove();
     const days = f ? f.days.filter((d) => d.date >= first && d.date <= last) : [];
     if (!days.length) { say(T.online() ? 'No forecast just now. Try again later.' : 'You are offline. The forecast shows when you are back online.'); return; }
@@ -2139,6 +2165,7 @@
     const at = whereWords(trip, di);
     if (at) { const b = btn('ghost small day-where', at, () => { location.hash = '#/trip/' + encodeURIComponent(trip.id); }, at + '. See the whole trip'); b.dataset.icon = 'route'; top.append(b); }
     top.append(lineRow, mapBox, panel);
+    const pack = packOnDay(trip, di); if (pack) box.append(pack);
     box.append(top, rest);
     const shown = () => day.stops.find((s) => s.id === cur.pick) || todo(day)[0] || null;
     const draw = () => {
