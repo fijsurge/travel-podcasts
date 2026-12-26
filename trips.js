@@ -1777,7 +1777,9 @@
     box.append(top);
     if (p.legs.length > 1 && p.legs.some((l) => l.name)) box.append(pathEl(p));
     if (p.next) box.append(labelLine(window.TPUI.ico('luggage'), p.next));
-    if (p.move) box.append(btn('primary wide', moveWords(p.move), () => openPack(trip, p.move)));
+    // The packing sheet is always one tap away: the main button when it is time to pack, a quiet one before that.
+    const mv = p.move || (p.over ? null : movesOf(trip).find((m) => m.day > p.at));
+    if (mv) box.append(btn((p.move ? 'primary' : 'ghost') + ' wide', p.move ? moveWords(mv) : mv.home ? 'See what to pack for home' : 'See what to pack for ' + mv.name, () => openPack(trip, mv)));
     if (p.missing) box.append(btn('ghost wide', 'Choose where you stay', () => openStays(trip)));
     else if (!p.over && p.legs.length && guessed(trip)) { // until you save the towns yourself
       box.append(mk('p', 'fine', 'These towns come from your plan.'), btn('ghost wide', 'Check where you stay', () => openStays(trip)));
@@ -1821,7 +1823,7 @@
     // The day you leave again is left out: its evening is in the next town.
     const evening = (s) => (s.time ? hm(s.time) >= 17 * 60 : s.part === 'evening');
     on(m.day, m.day + m.n, (s) => lookOf(s) === 'meal' && bookedWord(s) && evening(s)).forEach(({ s, di }) => out.push({ icon: ico('utensils'), text: 'Something nice: ' + s.name + ', ' + when(di, s) }));
-    on(m.day, m.day + m.n, (s) => lookOf(s) === 'booking').forEach(({ s, di }) => out.push({ icon: ico('ticket'), text: 'Tickets: ' + s.name + ', ' + when(di, s) }));
+    on(m.day, m.day + m.n, (s) => lookOf(s) === 'booking' && !/\bcheck(ing)?[ -]?(in|out)\b/i.test(s.name)).forEach(({ s, di }) => out.push({ icon: ico('ticket'), text: 'Tickets: ' + s.name + ', ' + when(di, s) }));
     return out;
   }
   function openPack(trip, m) {
