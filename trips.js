@@ -51,13 +51,14 @@
   const EMOJI = /\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]?[\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]?)*/gu;
   const RATE_MAX = 30;
   const emojisIn = (v) => String(v).match(EMOJI) || [];
+  const MEMO_MAX = 2000; // stop.memo: what the family wants to remember about it
   const normRate = (r) => (Array.isArray(r) ? r.flatMap(emojisIn).slice(0, RATE_MAX) : []);
   // Shown first in the sheet, after the ones already used on trips. Only a shortcut: the keyboard has the rest.
   const QUICK = ['😀', '😍', '🤩', '😋', '😂', '😌', '😐', '🙁', '😴', '😡', '🤯', '🥳', '🍾', '🥂', '🍷', '🍺', '☕', '🍕', '🍰', '⭐', '❤️', '🔥', '👍', '👎', '🎉', '📸', '🎨', '🎵', '🌅', '🌊', '🌧️', '💸'];
   const goodUrl = (u) => (/^https?:\/\/[^\s"<>]+$/i.test(String(u || '').trim()) ? String(u).trim().slice(0, 500) : '');
   function normStop(s) {
     s = s || {};
-    const lat = num(s.lat), lon = num(s.lon), rate = normRate(s.rate);
+    const lat = num(s.lat), lon = num(s.lon), rate = normRate(s.rate), memo = String(s.memo || '').trim().slice(0, MEMO_MAX);
     return {
       id: String(s.id || uid('s')),
       name: String(s.name || 'Untitled stop').slice(0, 80),
@@ -78,6 +79,8 @@
       check: normCheck(s.check),
       ...(s.cal === 'in' || s.cal === 'out' ? { cal: s.cal } : {}), // in or out of the trip calendar, whatever its rule says
       ...(rate.length ? { rate } : {}),
+      ...(memo ? { memo } : {}),
+      ...(num(s.off) != null ? { off: s.off } : {}), // minutes the phone's clock was ahead of UTC when it was ticked, so `at` reads right back home
     };
   }
   // The trip's calendar: which stops go in, an alert before each, and (once subscribed) the feed's secret key.
@@ -338,7 +341,7 @@
       }
       if (op.type === 'add') {
         const day = trip.days[op.toDay]; if (!day) return;
-        const st = normStop(Object.assign({}, op.stop, { id: uid('s'), status: 'todo', at: null, rate: null }));
+        const st = normStop(Object.assign({}, op.stop, { id: uid('s'), status: 'todo', at: null, rate: null, memo: '' }));
         const j = op.beforeId ? day.stops.findIndex((x) => x.id === op.beforeId) : -1;
         if (j >= 0) day.stops.splice(j, 0, st); else day.stops.push(st);
         return;
@@ -347,13 +350,13 @@
       if (op.type === 'remove') { trip.days[f.d].stops.splice(f.i, 1); return; }
       if (op.type === 'edit') {
         const from = editBase(f.s, op.set);
-        const keep = { id: f.s.id, status: f.s.status, at: f.s.at, rate: from.rate }; // only people rate places
+        const keep = { id: f.s.id, status: f.s.status, at: f.s.at, rate: from.rate, memo: f.s.memo }; // only people rate places and write memories
         delete f.s.rate;
         Object.assign(f.s, normStop(Object.assign({}, from, op.set || {}, keep)));
         return;
       }
       if (op.type === 'retime') f.s.time = op.to;
-      else if (op.type === 'skip') { f.s.status = 'skipped'; f.s.at = Date.now(); }
+      else if (op.type === 'skip') { f.s.status = 'skipped'; f.s.at = Date.now(); f.s.off = -new Date().getTimezoneOffset(); }
       else if (op.type === 'move' || op.type === 'place') {
         trip.days[f.d].stops.splice(f.i, 1);
         // Claude's moves keep the stop's time (a whole day moving keeps its times); fitting a stop in, or pushing one to
@@ -444,6 +447,10 @@
             if (asText(item.rate) === asText(ls.rate)) return;
             const less = (a, b) => { const left = (b || []).slice(); return (a || []).filter((e) => { const i = left.indexOf(e); if (i >= 0) left.splice(i, 1); return i < 0; }); };
             item.rate = less(item.rate, less(bs.s.rate, ls.rate)).concat(less(ls.rate, bs.s.rate));
+            return;
+          }
+          if (key === 'memo' && ls.memo && item.memo && asText(item.memo) !== asText(bs.s.memo)) { // both phones wrote one: keep both
+            item.memo = item.memo.includes(ls.memo) ? item.memo : ls.memo.includes(item.memo) ? ls.memo : item.memo + '\n' + ls.memo;
             return;
           }
           if (ls[key] === undefined) delete item[key]; else item[key] = clone(ls[key]);
@@ -889,7 +896,7 @@
       const had = new Map(); t.days.forEach((d) => d.stops.forEach((x) => had.set(x.id, x)));
       plan.days.forEach((d) => d.stops.forEach((x) => {
         const old = had.get(x.id);
-        if (old) { x.status = old.status; x.at = old.at; had.delete(x.id); } else x.id = uid('s');
+        if (old) { x.status = old.status; x.at = old.at; x.rate = old.rate; x.memo = old.memo; x.off = old.off; had.delete(x.id); } else x.id = uid('s');
       }));
       $('dlg-claude').close();
       commit(t, 'New plan in place.', () => {
@@ -1449,6 +1456,7 @@
     const leg = prev && legInfo(prev, s, travelMin(prev, s));
     if (leg && !leg.quiet) out.push('From ' + prev.name + ': ' + leg.text.replace(/ min walk\b/g, ' minute walk').replace(/ min\b/g, ' minutes').replace(/\. That is far on foot: tap to choose a bus or taxi/, ', which is far on foot') + '.');
     placeNotes(s).forEach((n) => out.push(n.text + '.'));
+    if (s.memo) out.push('Your memory: ' + s.memo + (/[.!?]$/.test(s.memo) ? '' : '.'));
     if (s.notes) out.push('Notes: ' + s.notes);
     return out.join(' ');
   }
@@ -1503,7 +1511,7 @@
   // rows: { s, trip? }. Returns copies with rank 0 (found by name) or 1 (found some other way), names first.
   function matchStops(rows, qw) {
     const run = (hit, more) => rows.map((r) => {
-      const name = wordsIn(r.s.name), words = name.concat(wordsIn(r.s.where), more ? wordsIn([r.s.notes, ...kindWords(r.s), r.trip ? r.trip.name : ''].join(' ')) : []);
+      const name = wordsIn(r.s.name), words = name.concat(wordsIn(r.s.where), more ? wordsIn([r.s.notes, r.s.memo, ...kindWords(r.s), r.trip ? r.trip.name : ''].join(' ')) : []);
       const all = (list) => qw.every((w) => list.some((x) => hit(w, x)));
       return Object.assign({}, r, { rank: all(name) ? 0 : all(words) ? 1 : 9 });
     }).filter((r) => r.rank < 9).sort((a, b) => a.rank - b.rank);
@@ -1533,7 +1541,7 @@
       const name = mk('span', 'st-name'); name.append(T.highlight(s.name, qw));
       w.append(name, mk('small', '', [day(r, { weekday: 'short', day: 'numeric', month: 'short' }), when(s), ...kindWords(s)].filter(Boolean).join(' \u00b7 ')), mk('small', '', r.trip.name));
       // Found by its address or notes: show the words that matched.
-      if (r.rank) [s.where, s.notes].forEach((t) => {
+      if (r.rank) [s.where, s.notes, s.memo].forEach((t) => {
         const low = t.toLowerCase(), at = Math.min(...qw.map((x) => { const i = low.indexOf(x); return i < 0 ? 1e9 : i; }));
         if (at === 1e9) return;
         const from = at > 40 ? low.indexOf(' ', at - 40) + 1 : 0, sm = mk('small', '');
@@ -1767,7 +1775,7 @@
   }
   // When a stop happens, in words: { text, note }.
   function whenOf(s, r) {
-    if (s.status === 'done') { const d = s.at ? new Date(s.at) : null; return { text: 'Visited', note: d ? 'at ' + clock(d.getHours() * 60 + d.getMinutes()) : '' }; }
+    if (s.status === 'done') { const d = s.at ? new Date(s.at + (s.off != null ? s.off : -new Date(s.at).getTimezoneOffset()) * 60000) : null; return { text: 'Visited', note: d ? 'at ' + clock(d.getUTCHours() * 60 + d.getUTCMinutes()) : '' }; }
     if (s.status === 'skipped') return { text: 'Skipped', note: '' };
     const start = r ? r.start : wantOf(s);
     const moved = s.time && !s.fixed && start > hm(s.time);
@@ -1961,21 +1969,26 @@
   function setStatus(trip, s, status) {
     const label = status === 'done' ? s.name + ' visited.' : status === 'skipped' ? s.name + ' skipped.' : s.name + ' back on the list.';
     if (cur.page === 'day') cur.pick = null; // back to whatever is next
-    commit(trip, label, () => { s.status = status; s.at = status === 'todo' ? null : Date.now(); },
+    commit(trip, label, () => { s.status = status; s.at = status === 'todo' ? null : Date.now(); s.off = -new Date().getTimezoneOffset(); },
       status === 'done' && s.kind !== 'travel' ? { trip: trip.id, stop: s.id } : null);
   }
 
-  /* ---------- rating a place: any emojis; saved in one go when the sheet closes ---------- */
+  /* ---------- rating and remembering a place: a memory, photos (photos.js) and any emojis ----------
+   * The memory and emojis are saved in one go when the sheet closes; photos are kept as they are added. */
   function facesEl(s) {
     if (!s.rate) return null;
     const p = mk('span', 'faces', s.rate.join(' '));
     p.setAttribute('role', 'img'); p.setAttribute('aria-label', 'Rated: ' + s.rate.join(' '));
     return p;
   }
-  let rating = null; // { trip, s, picked }
+  let rating = null; // { trip, s, picked, photos, gone: ids of photos to delete on closing }
   function openRate(trip, s) {
-    rating = { trip, s, picked: (s.rate || []).slice() };
-    $('rate-title').textContent = 'Rate ' + s.name;
+    rating = { trip, s, picked: (s.rate || []).slice(), photos: [], gone: new Set() };
+    const only = s.kind === 'travel'; // a train ride gets a memory, not a rating
+    $('rate-title').textContent = (only ? 'Remember ' : 'Rate ') + s.name;
+    $('rate-faces').hidden = only;
+    $('rate-memo').value = s.memo || '';
+    loadPhotos(rating);
     $('rate-any').value = '';
     const used = new Map(); // the ones your trips use most come first
     trips.forEach((t) => t.days.forEach((d) => d.stops.forEach((x) => (x.rate || []).forEach((e) => used.set(e, (used.get(e) || 0) + 1)))));
@@ -2010,10 +2023,69 @@
   }
   function saveRate() {
     if (!rating) return;
-    const { trip, s, picked } = rating; rating = null;
-    const rate = normRate(picked);
-    if (asText(rate) === asText(s.rate || [])) return;
-    commit(trip, rate.length ? 'Rating saved.' : 'Rating removed.', () => { if (rate.length) s.rate = rate; else delete s.rate; });
+    const { picked, gone } = rating, now = liveRating(); rating = null;
+    gone.forEach((id) => P.remove(id).catch(() => {}));
+    if (!now) return;
+    const { trip, s } = now, rate = normRate(picked), memo = $('rate-memo').value.trim().slice(0, MEMO_MAX);
+    const newRate = asText(rate) !== asText(s.rate || []), newMemo = memo !== (s.memo || '');
+    if (!newRate && !newMemo) return;
+    commit(trip, newRate && newMemo ? 'Saved.' : newMemo ? (memo ? 'Memory saved.' : 'Memory removed.') : rate.length ? 'Rating saved.' : 'Rating removed.', () => {
+      if (rate.length) s.rate = rate; else delete s.rate;
+      if (memo) s.memo = memo; else delete s.memo;
+    });
+  }
+  // The trip and stop being rated, looked up again: a sync may have replaced them.
+  function liveRating() {
+    const trip = rating && tripById(rating.trip.id), f = trip && findStop(trip, rating.s.id);
+    return f ? { trip, s: f.s } : null;
+  }
+  // The app left mid-sentence: keep the words, in case the phone closes it.
+  function keepMemo() {
+    const now = liveRating(), memo = $('rate-memo').value.trim().slice(0, MEMO_MAX);
+    if (!now || memo === (now.s.memo || '')) return;
+    if (memo) now.s.memo = memo; else delete now.s.memo;
+    save(now.trip);
+  }
+
+  const P = window.TPPhotos;
+  function photoImg(p, name) {
+    const im = mk('img'); im.alt = 'Photo of ' + name;
+    const u = URL.createObjectURL(p.blob); im.onload = im.onerror = () => URL.revokeObjectURL(u); im.src = u;
+    return im;
+  }
+  async function loadPhotos(r) {
+    $('rate-photos').textContent = '';
+    phNote();
+    try { const list = await P.list(r.s.id); r.photos = list.concat(r.photos.filter((p) => !list.some((x) => x.id === p.id))); } catch (e) { if (rating === r) phNote('This phone cannot keep photos here.'); return; }
+    if (rating === r) drawPhotos();
+  }
+  const phNote = (t) => { $('rate-ph-note').textContent = t || 'Photos stay on this phone.'; };
+  function drawPhotos() {
+    const r = rating, box = $('rate-photos'); box.textContent = '';
+    r.photos.forEach((p, i) => {
+      const off = r.gone.has(p.id), f = mk('figure', off ? 'gone' : '');
+      const b = btn('btn-sm ghost', off ? 'Undo' : 'Remove', () => {
+        if (off) r.gone.delete(p.id); else r.gone.add(p.id);
+        drawPhotos(); box.children[i].querySelector('button').focus();
+      }, off ? 'Undo: keep photo ' + (i + 1) : 'Remove photo ' + (i + 1));
+      f.append(photoImg(p, r.s.name), b); box.append(f);
+    });
+  }
+  async function addPhotos(files) {
+    const r = rating; if (!r || !files.length) return;
+    const room = P.MAX - (r.photos.length - r.gone.size), use = files.slice(0, Math.max(0, room));
+    let bad = 0, full = false;
+    $('rate-ph-add').disabled = true;
+    if (use.length) phNote('Adding ' + plural(use.length, 'photo') + '…');
+    for (const file of use) {
+      const small = await shrinkImage(file); // also drops where the photo was taken
+      if (!small) { bad++; continue; }
+      try { r.photos.push(await P.add(r.s.id, small.blob)); } catch (e) { full = true; break; }
+      if (rating === r) drawPhotos();
+    }
+    $('rate-ph-add').disabled = false;
+    if (rating !== r) return;
+    phNote(full ? 'This phone has no free storage for that photo.' : bad ? plural(bad, 'photo') + ' could not be read. Try a JPEG.' : files.length > use.length ? 'One stop can hold ' + P.MAX + ' photos.' : '');
   }
 
   /* ---------- the suggestion card (the same shape Claude's suggestions will use) ---------- */
@@ -2083,10 +2155,14 @@
     const pn = notesEl(s, true); if (pn) box.append(pn);
     if (s.notes) box.append(mk('p', 'tr-notes', s.notes));
     const fc = facesEl(s); if (fc) box.append(fc);
+    if (s.memo) { const p = mk('p', 'memo'); p.append(mk('strong', '', 'Your memory: '), s.memo); box.append(p); }
+    const pics = mk('div', 'ph-grid'); box.append(pics);
+    P.list(s.id).then((list) => list.forEach((p) => pics.append(photoImg(p, s.name)))).catch(() => {});
     box.append(dirLink(s, 'btn-sm so-go'));
     const grid = mk('div', 'so-grid');
     if (s.status !== 'done') grid.append(btn('btn-sm ghost', 'Visited', done(() => setStatus(trip, s, 'done')), 'Mark as visited'));
     else if (s.kind !== 'travel') grid.append(btn('btn-sm ghost', 'Rate it', done(() => openRate(trip, s))));
+    if (s.status === 'done') grid.append(btn('btn-sm ghost', 'Add a memory', done(() => openRate(trip, s))));
     if (s.status === 'todo') grid.append(btn('btn-sm ghost', 'Skip it', done(() => setStatus(trip, s, 'skipped'))));
     else { const b = btn('btn-sm ghost', s.status === 'done' ? 'Not visited' : 'Bring back', done(() => setStatus(trip, s, 'todo')), 'Put back on the list'); b.dataset.icon = 'undo-2'; grid.append(b); }
     if (s.status === 'skipped' && !s.fixed) grid.append(btn('btn-sm ghost', 'Fit it back in', done(() => openFit(trip, di, s))));
@@ -2110,7 +2186,7 @@
     if (s.status === 'todo' && !s.fixed) opt(extra, 'clock', 'Find a better time for it', 'Today or later in the trip', () => openFit(trip, di, s));
     if (day.stops.length > 1) opt(extra, 'list-ordered', 'Move it', 'Choose where it goes in the day', () => openMove(trip, di, s));
     opt(extra, 'calendar-plus', 'Add to calendar', calStopSub(trip, s), () => openStopCal(trip, s));
-    if (s.status !== 'done' && s.rate) opt(extra, 'smile', 'Rate it', 'Rated: ' + s.rate.join(' '), () => openRate(trip, s));
+    if (s.status !== 'done' && (s.rate || s.memo)) opt(extra, 'smile', 'Rate it', s.rate ? 'Rated: ' + s.rate.join(' ') : 'Has a memory', () => openRate(trip, s));
     const m = btn('ghost wide', 'More choices', () => { extra.hidden = false; m.hidden = true; const f = extra.querySelector('button'); if (f) f.focus(); });
     box.append(m, extra);
     showSact();
@@ -2222,7 +2298,7 @@
       box.lastChild.disabled = waiting;
     }
     opt('Calendar', trip.cal && trip.cal.on ? 'On for this trip' : 'Put this trip in your calendar', () => openCal(trip));
-    opt('Slides', 'Make slides of this trip', () => openSlides(trip));
+    opt('Slides', 'Before the trip, or what we did', () => openSlides(trip));
     opt('Save a copy', 'A file you can keep or open on another phone', () => exportTrip(trip));
     if (trip.days.some((d) => d.stops.some((x) => !hasLoc(x) && x.kind !== 'travel'))) opt('Find missing map pins', 'Searches for stops without a pin; only clear matches are kept', () => { showToast('Searching\u2026'); locateLater(trip, null, false); });
     opt('Clear all check-offs', 'Puts every stop back to still to do', () => commit(trip, 'Check-offs cleared.', () => trip.days.forEach((d) => d.stops.forEach((s) => { s.status = 'todo'; s.at = null; }))));
@@ -2984,13 +3060,88 @@
       'Keep every time, address and booking exactly as in the source. Do not add stops.',
     ].join('\n');
   }
-  let slTrip = null;
+  /* The recap: the same, but what really happened. Only ticked stops count; memories and emojis are the family's own words. */
+  // When a stop was visited, in minutes after midnight there, if its tick says so: ticked on its own day, and not
+  // in one go with others (that is catching up later, not being there).
+  function tickMin(trip, di, s) {
+    if (!s.at || (s.off == null && !trip.tz)) return null;
+    const d = new Date(s.at + (s.off != null ? s.off : tzOffset(s.at, trip.tz)) * 60000);
+    if (d.toISOString().slice(0, 10) !== dayDate(trip, di)) return null;
+    if (trip.days.some((x) => x.stops.some((o) => o !== s && o.at && o.status !== 'todo' && Math.abs(o.at - s.at) < 3 * 60000))) return null;
+    return d.getUTCHours() * 60 + d.getUTCMinutes();
+  }
+  // A day's visited stops in the order they happened: the plan's order, with the stops whose time is known sorted by it.
+  function visitedOn(trip, di) {
+    const rows = trip.days[di].stops.filter((s) => s.status === 'done').map((s) => ({ s, min: tickMin(trip, di, s) }));
+    const known = rows.filter((r) => r.min != null).sort((a, b) => a.min - b.min);
+    return rows.map((r) => (r.min == null ? r : known.shift()));
+  }
+  const unticked = (trip) => trip.days.flatMap((d, di) => (dayDate(trip, di) <= todayISO() ? d.stops.filter((s) => s.status === 'todo').map((s) => ({ s, di })) : []));
+  const countOf = (trip, st) => trip.days.reduce((n, d) => n + d.stops.filter((s) => s.status === st).length, 0);
+  const photoTitle = (trip, di, s) => 'Day ' + (di + 1) + ' (' + dayLabel(dayDate(trip, di), { month: 'short', day: 'numeric' }) + '): ' + s.name;
+  function recapBrief(trip, pics) {
+    const longDate = (di) => dayLabel(dayDate(trip, di), { weekday: 'long', day: 'numeric', month: 'long' });
+    const days = trip.days.map((d, di) => ({ di, rows: visitedOn(trip, di), skipped: d.stops.filter((s) => s.status === 'skipped') }));
+    const L = ['# ' + trip.name + ': what we really did', tripDates(trip), '',
+      'This trip is over. This is what happened, not the plan. The emojis are our own reviews. The memories are our own words.', ''];
+    const mi = (m) => (m < 16093 ? (m / 1609).toFixed(1) : String(Math.round(m / 1609)));
+    let far = null;
+    days.forEach(({ di, rows, skipped }) => {
+      if (!rows.length && !skipped.length) return;
+      L.push('## Day ' + (di + 1) + ': ' + longDate(di));
+      let sum = 0;
+      rows.forEach(({ s, min }, k) => {
+        L.push('- ' + (min != null ? 'Around ' + clock(min) + ': ' : '') + s.name + ' (' + KINDS[lookOf(s)].label.toLowerCase() + ')');
+        const prev = k ? rows[k - 1].s : null;
+        if (prev && hasLoc(prev) && hasLoc(s)) {
+          const m = metres(prev, s); sum += m;
+          if (m > 160) L.push('  - ' + mi(m) + ' miles ' + bearing(prev, s) + ' of ' + prev.name + ', in a straight line');
+        }
+        if (s.where) L.push('  - Address: ' + s.where);
+        if (s.rate) L.push('  - Our review: ' + s.rate.join(' '));
+        if (s.memo) L.push('  - What we remember: ' + s.memo.replace(/\s+/g, ' '));
+        const n = pics ? (pics.get(s.id) || []).length : 0;
+        if (n) L.push('  - ' + plural(n, 'photo') + ' in the photo file, headed "' + photoTitle(trip, di, s) + '"');
+      });
+      if (skipped.length) L.push('- Skipped: ' + skipped.map((s) => s.name).join('; '));
+      if (sum && (!far || sum > far.sum)) far = { di, sum };
+      L.push('');
+    });
+    const all = days.flatMap((d) => d.rows.map((r) => ({ s: r.s, di: d.di }))), gone = days.flatMap((d) => d.skipped);
+    if (gone.length) L.push('## The ones that got away', ...gone.map((s) => '- ' + s.name + (s.where ? ' (' + s.where + ')' : '')), '');
+    L.push('## The numbers', '- ' + plural(all.length, 'stop') + ' visited, ' + gone.length + ' skipped');
+    Object.keys(KINDS).forEach((k) => { const n = all.filter((x) => lookOf(x.s) === k).length; if (n) L.push('- ' + KINDS[k].label + ': ' + n); });
+    const top = (list, val) => { const best = Math.max(0, ...list.map(val)); return best ? list.filter((x) => val(x) === best) : []; };
+    const busy = top(days, (d) => d.rows.length), faces = top(all, (x) => (x.s.rate || []).length);
+    if (busy.length === 1) L.push('- Busiest day: Day ' + (busy[0].di + 1) + ', with ' + plural(busy[0].rows.length, 'stop'));
+    if (far) L.push('- Most ground covered: Day ' + (far.di + 1) + ', about ' + mi(far.sum) + ' miles between stops in a straight line');
+    if (faces.length && faces.length < 4) L.push('- Most emojis: ' + faces.map((x) => x.s.name + ' ' + x.s.rate.join('')).join('; '));
+    return L.join('\n') + '\n';
+  }
+  function recapPrompt(trip, cast, photos) {
+    const who = String(cast || '').trim(), memo = trip.days.some((d) => d.stops.some((s) => s.status === 'done' && s.memo));
+    return [
+      'Make an illustrated storybook slide deck that looks back on this trip: "' + trip.name + '", ' + tripDates(trip) + '. It already happened: tell it in the past tense.',
+      'Style: bright, hand-painted storybook art with vintage travel-poster touches: old maps, compasses, luggage tags and postage stamps. Fun and playful, every slide a full illustration.',
+      'Cover: ' + (who ? who + ' as cartoon characters' : 'the travellers as cartoon characters') + ', back home with luggage covered in stamps, with the trip name and dates.',
+      'Next: "The Trail We Took", an illustrated map of the places we visited.',
+      'Then one or two slides for each day, titled like "Day 2 (Dec 28): …". Show the places in the order we went, with our emojis as the review. Add a "Vibe Meter" dial with a two-word mood for the day.',
+      ...(memo ? ['Make the things we remember the stars of the show: draw the best ones as comic panels, in our own words.'] : []),
+      ...(photos ? ['One source is a file of our own photos, each with the day and place above it. Base the drawings of those places on them.'] : []),
+      ...(countOf(trip, 'skipped') ? ['Add "The Ones That Got Away": the places we skipped, told kindly, as reasons to go back. Add a playful "The Plan vs. What Really Happened" slide.'] : []),
+      'Add a "Trip Awards" slide with gold medals, using The numbers.',
+      'End with a "The End" postcard.',
+      'Use only the places, times, emojis and memories in the source. Do not add stops or make up things that happened.',
+    ].join('\n');
+  }
+  let slTrip = null, slRecap = false, slAsk = null, slPics = new Map(), slPdf = null;
   const slWaiting = (trip) => asks.pending.some((p) => p.tripId === trip.id && /: storybook for slides$/.test(p.title));
   const canSlides = () => canAsk() && store.get('tp.asks.sl', false) === true;
   const useClaudeBrief = (trip) => !!trip.brief && store.get('tp.slides.src', 'claude') === 'claude';
-  const slideSource = (trip) => (useClaudeBrief(trip) ? trip.brief.text : tripBrief(trip));
+  const slideSource = (trip) => (slRecap ? recapBrief(trip, slPics) : useClaudeBrief(trip) ? trip.brief.text : tripBrief(trip));
   function slidePromptFor(trip) {
     const cast = store.get('tp.slides.cast', '');
+    if (slRecap) return recapPrompt(trip, cast, slPics.size > 0);
     if (useClaudeBrief(trip) && trip.brief.prompt) return trip.brief.prompt + (cast ? '\nThe travellers on the cover: ' + cast + '.' : '');
     return slidePrompt(trip, cast);
   }
@@ -3003,6 +3154,11 @@
   }
   function openSlides(trip) {
     slTrip = trip;
+    slRecap = dayDate(trip, trip.days.length - 1) <= todayISO(); // the trip is over (or on its last day)
+    slAsk = { rows: unticked(trip).map(({ s, di }) => ({ id: s.id, name: s.name, di })), open: false, changed: false };
+    slPics = new Map(); slPdf = null;
+    const ids = trip.days.flatMap((d) => d.stops.filter((s) => s.status === 'done' || s.status === 'todo').map((s) => s.id));
+    P.forStops(ids).then((m) => { if (slTrip === trip) { slAsk.pics = m; if ($('dlg-slides').open) drawSlides(); } }).catch(() => {});
     $('sl-title').textContent = 'Slides: ' + trip.name;
     $('sl-cast').value = store.get('tp.slides.cast', '');
     $('sl-fallback').hidden = true;
@@ -3010,7 +3166,8 @@
     $('dlg-slides').showModal();
   }
   function drawSlides() {
-    const trip = slTrip, b = trip.brief;
+    const trip = slTrip = tripById(slTrip.id) || slTrip, b = slRecap ? null : trip.brief;
+    drawRecap(trip);
     const src = $('sl-src'); src.textContent = '';
     src.hidden = !b;
     if (b) {
@@ -3023,12 +3180,94 @@
     const stale = b && trip.updated > b.at + 60000;
     $('sl-src-note').textContent = useClaudeBrief(trip) ? 'Claude wrote it ' + shortDate(b.at) + '.' + (stale ? ' The trip changed after that.' : '') : 'It uses the plan as it is now.';
     const cl = $('sl-claude'); cl.textContent = '';
+    if (slRecap) {
+      const v = countOf(trip, 'done'), k = countOf(trip, 'skipped');
+      $('sl-src-note').textContent = v ? 'It tells what you did: ' + v + ' visited, ' + k + ' skipped.' : 'Mark a stop as Visited first.';
+      return;
+    }
     if (canSlides()) {
       const waiting = slWaiting(trip);
       const a = btn('ghost wide', waiting ? 'Claude is writing the storybook…' : b ? 'Ask Claude for a new storybook' : 'Ask Claude for a storybook', askSlides);
       a.disabled = waiting; a.dataset.icon = 'sparkles';
       cl.append(a, mk('p', 'fine', waiting ? 'It takes a few minutes. A card shows when it is ready.' : 'Claude adds a mood for each day and fun facts.'));
     }
+  }
+  // The parts of the sheet that only the recap has: which slides, stops not ticked yet, and the photo file.
+  function drawRecap(trip) {
+    const when = $('sl-when'), begun = trip.start <= todayISO() || countOf(trip, 'done') > 0;
+    when.textContent = ''; when.hidden = !begun;
+    if (!begun) slRecap = false;
+    [[false, 'Before the trip'], [true, 'What we did']].forEach(([v, text]) => {
+      const c = btn('chip-btn', text, () => { slRecap = v; drawSlides(); when.children[v ? 1 : 0].focus(); });
+      c.setAttribute('aria-pressed', String(slRecap === v)); when.append(c);
+    });
+    const box = $('sl-todo'), at = new Map(trip.days.flatMap((d) => d.stops).map((s) => [s.id, s]));
+    const rows = slRecap ? slAsk.rows.filter((r) => at.has(r.id)) : [], left = rows.filter((r) => at.get(r.id).status === 'todo');
+    box.textContent = '';
+    if (rows.length) {
+      const wrap = mk('div', 'sl-ask');
+      wrap.append(mk('p', '', left.length ? plural(left.length, 'stop') + (left.length === 1 ? ' is' : ' are') + ' not ticked. Did you go?' : 'Every stop is ticked.'));
+      // Ticked late, so no time is kept: the recap must not say when.
+      const set = (list, st) => {
+        if (!slAsk.changed) remember(trip, 'Check-offs saved.');
+        slAsk.changed = true;
+        list.forEach((r) => { const s = at.get(r.id); s.status = st; s.at = null; });
+        save(trip); drawSlides();
+      };
+      if (!slAsk.open) { const o = btn('btn-sm', 'Choose Visited or Skipped', () => { slAsk.open = true; drawSlides(); $('sl-todo').querySelector('button').focus(); }); o.dataset.icon = 'list-checks'; wrap.append(o); }
+      else {
+        if (left.length > 1) wrap.append(btn('btn-sm', 'Visited all of these', () => { set(left, 'done'); $('sl-todo').querySelector('button').focus(); }));
+        const ul = mk('ul');
+        rows.forEach((r) => {
+          const st = at.get(r.id).status, li = mk('li'), w = mk('span', '', r.name); w.append(mk('small', '', dayLabel(dayDate(trip, r.di)))); li.append(w);
+          [['done', 'Visited'], ['skipped', 'Skipped']].forEach(([v, text]) => {
+            const c = btn('chip-btn', text, () => { set([r], st === v ? 'todo' : v); const n = $('sl-todo').querySelector('[data-k="' + r.id + v + '"]'); if (n) n.focus(); }, text + ': ' + r.name);
+            c.dataset.k = r.id + v; c.setAttribute('aria-pressed', String(st === v)); li.append(c);
+          });
+          ul.append(li);
+        });
+        wrap.append(ul);
+      }
+      box.append(wrap);
+    }
+    // Photos of visited stops only.
+    const pics = new Map([...(slAsk.pics || new Map())].filter(([id]) => at.has(id) && at.get(id).status === 'done'));
+    if ([...pics.keys()].join() !== [...slPics.keys()].join()) slPdf = null;
+    slPics = pics;
+    const n = [...pics.values()].reduce((a, l) => a + l.length, 0);
+    $('sl-ph-step').hidden = !slRecap || !n;
+    if (!slPdf) $('sl-ph-note').textContent = plural(n, 'photo') + ' from this phone. Add the file as a source too.';
+    const none = slRecap && !countOf(trip, 'done');
+    ['sl-copy-trip', 'sl-copy-ask', 'sl-file'].forEach((id) => { $(id).disabled = none; });
+  }
+  function closeSlides() {
+    if (!slAsk || !slAsk.changed) return;
+    slAsk.changed = false; offerUndo('Check-offs saved.'); render();
+  }
+  // Making the file can take longer than the phone lets a tap open its share sheet; then the next tap shares it at once.
+  async function savePhotoFile() {
+    const trip = slTrip, b = $('sl-photos'), note = $('sl-ph-note');
+    b.disabled = true;
+    try {
+      if (!slPdf) {
+        const items = trip.days.flatMap((d, di) => visitedOn(trip, di).flatMap(({ s }) => (slPics.get(s.id) || []).map((p) => ({ blob: p.blob, title: photoTitle(trip, di, s) }))));
+        const blob = await P.pdf(items, (i, n) => { note.textContent = 'Getting photo ' + i + ' of ' + n + ' ready…'; });
+        slPdf = new File([blob], trip.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() + ' - our photos.pdf', { type: 'application/pdf' });
+      }
+      if (slTrip !== trip || !$('dlg-slides').open) return;
+      note.textContent = 'The file is ready. Add it as a source too.';
+      if (await giveFile(slPdf) === 'again') note.textContent = 'The file is ready. Tap once more to save it.';
+    } catch (e) { slPdf = null; note.textContent = 'Could not make the photo file. Try again.'; } finally { b.disabled = false; }
+  }
+  // Through the phone's share sheet where there is one, otherwise as a download.
+  async function giveFile(file) {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: file.name }); return 'shared'; }
+      catch (e) { return e.name === 'NotAllowedError' ? 'again' : 'closed'; }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.append(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    return 'saved';
   }
   async function askSlides() {
     const trip = slTrip;
@@ -3043,7 +3282,7 @@
     } catch (e) { showToast(e instanceof TypeError ? 'Could not reach the relay. Try again when you are online.' : e.message); }
   }
   function saveSlideFile() {
-    const trip = slTrip, name = trip.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() + ' - trip for slides.txt';
+    const trip = slTrip, name = trip.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() + (slRecap ? ' - what we did' : ' - trip for slides') + '.txt';
     const file = new File([slideSource(trip) + '\n\n---\nSlide request:\n' + slidePromptFor(trip) + '\n'], name, { type: 'text/plain' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: name }).catch(() => {}); return; }
     const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click();
@@ -3199,6 +3438,11 @@
     $('sf-spot').addEventListener('change', () => { sf.spot = parseInt($('sf-spot').value, 10); });
     $('sf-kind').addEventListener('change', () => { sf.kindSet = true; if (!sf.stop) fillDurs(KINDS[$('sf-kind').value].dur); if ($('sf-kind').value === 'booking') $('sf-fixed').checked = true; });
     $('dlg-rate').addEventListener('close', saveRate);
+    $('rate-ph-add').addEventListener('click', () => $('rate-ph-file').click());
+    $('rate-ph-file').addEventListener('change', () => { const list = [...$('rate-ph-file').files]; $('rate-ph-file').value = ''; addPhotos(list); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && rating) keepMemo(); });
+    $('dlg-slides').addEventListener('close', closeSlides);
+    $('sl-photos').addEventListener('click', savePhotoFile);
     $('rate-any').addEventListener('input', typedFaces);
     $('rate-any').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('rate-any').blur(); } });
     $('dlg-stop').addEventListener('close', () => dropMap('edit'));
@@ -3233,6 +3477,8 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) syncSoon(500); });
   setInterval(() => { if (tripsVisible() && !document.hidden) runSync(); else drawSync(); }, 60000);
   syncSoon(3000);
+  // Photos whose stop is gone from every trip (and from Recently deleted) are cleared after a while.
+  setTimeout(() => P.sweep([...trips, ...binList().map((x) => x.trip)].flatMap((t) => (t.days || []).flatMap((d) => (d.stops || []).map((s) => s.id)))).catch(() => {}), 15000);
 
-  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
+  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
 })();

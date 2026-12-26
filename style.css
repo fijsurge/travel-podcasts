@@ -797,6 +797,24 @@ svg.ico { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: current
 .wide-link { display: flex; justify-content: center; align-items: center; gap: 8px; text-decoration: none; margin: 4px 0 10px; padding: 12px; }
 #sl-fallback { width: 100%; margin: 6px 0; font-size: .95rem; }
 #sl-src:empty { display: none; }
+#sl-when { flex-wrap: wrap; }
+/* stops not ticked yet, sorted out before a recap */
+.sl-ask { padding: 12px; margin: 4px 0 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.sl-ask p { margin: 0 0 8px; }
+.sl-ask ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 12px; }
+.sl-ask li { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.sl-ask li > span { flex: 1 0 100%; overflow-wrap: anywhere; }
+.sl-ask li small { display: block; color: var(--muted); font-size: .9rem; }
+.sl-ask .chip-btn { min-height: 44px; }
+/* photos on a stop */
+#rate-title { outline: none; }
+#rate-faces { display: grid; gap: 4px; min-width: 0; }
+.ph-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: 8px; margin: 8px 0; }
+.ph-grid:empty { display: none; }
+.ph-grid figure { margin: 0; display: grid; gap: 4px; align-content: start; min-width: 0; }
+.ph-grid img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: var(--raised); }
+.ph-grid figure.gone img { opacity: .35; }
+.memo { white-space: pre-wrap; overflow-wrap: anywhere; }
 .brief-peek { white-space: pre-wrap; font-size: .9rem; line-height: 1.45; max-height: 40vh; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); margin-top: 8px; }
 
 /* ---------- kinds of stop: one colour and one icon each, everywhere (lookOf and tileEl in trips.js) ---------- */

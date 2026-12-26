@@ -6,6 +6,7 @@ CSS and JavaScript; works offline through `sw.js`.
 - `index.html`: every screen and sheet (dialog). `style.css`: all styling.
 - `ui.js`: icons, Reading settings, microphone buttons, read-aloud on sheets (loads first).
 - `app.js`: episodes, player, library, Create tab, settings. Exposes `window.TP` to the other scripts.
+- `photos.js`: photos on stops (kept on the phone, never synced) and the photo PDF for slides. Exposes `window.TPPhotos`.
 - `trips.js`: the Trips tab (planning, sync, Claude's suggestions, calendars).
 - `relay/worker.js`: the optional Cloudflare Worker (requests, trip sharing, calendar feeds). See relay/README.md.
 - `tools/`: episode build and audio scripts, `STYLE.md` (episode writing), `TRIP_REQUESTS.md`, `EPISODE_REQUESTS.md`, `icons.py`.
