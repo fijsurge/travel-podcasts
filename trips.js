@@ -1829,8 +1829,7 @@
   /* The forecast for the next town (Open-Meteo: free, no key). It is sent only a rounded place, never the trip or its
    * dates, and the last forecast for each place is kept on the phone for when there is no connection. */
   const WX_DAYS = 16, WX_FRESH = 3 * 36e5, WX_KEEP = 4 * 864e5;
-  const inF = () => /-US\b/i.test(navigator.language || '');
-  const degrees = (c) => Math.round(inF() ? c * 9 / 5 + 32 : c);
+  const degrees = (c) => Math.round(c * 9 / 5 + 32); // the family reads Fahrenheit, whatever the phone's language
   // Where the town is: a pinned stop with the town in its address, else the town looked up by name, else the middle of the pins.
   async function townAt(trip, m) {
     const pins = trip.days.slice(m.day, m.day + m.n).flatMap((d) => d.stops).filter(hasLoc), name = m.name.toLowerCase();
@@ -1859,7 +1858,7 @@
     const ico = window.TPUI.ico, out = [], lo = Math.min(...days.map((d) => d.lo)), hi = Math.max(...days.map((d) => d.hi));
     const snow = days.filter((d) => d.snow >= 1), wet = days.filter((d) => d.mm >= 1 && (d.rain == null || d.rain >= 50) && !snow.includes(d));
     const which = (l) => { const n = l.map((d) => dayLabel(d.date, { weekday: 'long' })); return l.length === days.length && l.length > 1 ? 'every day' : l.length > 3 ? 'on ' + l.length + ' days' : n.length > 1 ? n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1] : n[0]; };
-    out.push({ icon: ico('cloud-sun'), text: 'Weather: ' + degrees(lo) + ' to ' + degrees(hi) + '\u00b0' + (inF() ? 'F' : 'C') + (snow.length ? ', with snow' : wet.length ? ', with some rain' : ', mostly dry') });
+    out.push({ icon: ico('cloud-sun'), text: 'Weather: ' + degrees(lo) + ' to ' + degrees(hi) + '\u00b0F' + (snow.length ? ', with snow' : wet.length ? ', with some rain' : ', mostly dry') });
     if (snow.length) out.push({ icon: ico('snowflake'), text: 'Warm boots: snow is likely ' + which(snow) });
     if (wet.length) out.push({ icon: ico('umbrella'), text: 'Rain coat: rain is likely ' + which(wet) });
     if (hi <= 7) out.push({ icon: ico('thermometer'), text: 'Warm coat: bring a hat and gloves too' });
