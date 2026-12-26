@@ -190,6 +190,8 @@ Write a one-line `summary`, such as "Storybook ready: 9 days, a Vibe Meter for e
   replace any that has closed for good, saying so in `summary`.
 - `rate`: the family's own emoji rating of a place they visited. The meanings are theirs: don't guess at them,
   and never set or change it (the app ignores it in ops).
+- `memo`: what the family wants to remember about a place, in their own words. Private: never put it in an episode, and
+  never set or change it (the app ignores it in ops). `off` is the phone's clock offset when a stop was ticked; leave it.
 - Keep the itinerary's own order and choices. Where it offers "X or Y", make one stop "X or Y" and say so in its notes.
   Don't invent stops the itinerary doesn't have, unless asked to fill gaps.
 

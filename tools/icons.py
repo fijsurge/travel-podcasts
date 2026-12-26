@@ -14,7 +14,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SRC = ['ui.js', 'app.js', 'trips.js', 'index.html']
+SRC = ['ui.js', 'app.js', 'photos.js', 'trips.js', 'index.html']
 PATTERNS = [
     re.compile(r"\[/.+?/[a-z]*, '([a-z0-9-]+)'\]"),        # ICON_RULES entries
     re.compile(r"FALLBACK = '([a-z0-9-]+)'"),

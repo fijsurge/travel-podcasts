@@ -46,6 +46,10 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Rate it:** on a visited stop, pick any emojis, as many as you like (😀 🍾 🍾). What they mean is up to you. They
   show on the day and the trip page. In the day's list, up to today, each stop has its own **Visited** button, then
   **Rate it**; the message after Visited offers **Rate it** too. When both phones rate a place, the emojis from both are kept.
+- **Memories and photos:** the **Rate it** sheet also has a box for what you want to remember (type or speak) and **Add photos**
+  (up to 10 a stop). For a train or taxi, use **Add a memory** on the stop. Memories are shared between your phones like the
+  rest of the trip. Photos stay on the phone that added them, are not in **Save a copy**, and are lost if the app's data is
+  cleared, so keep the originals.
 - **We are running late** (in Change plans): the app suggests new times for the rest of the day, keeps fixed bookings, and moves what no longer
   fits to the next day. **Fit it back in** finds the best spot for a skipped stop. Nothing changes until you tap Apply.
 - Every change shows an **Undo** button. With the request relay set up (and its `TRIPS_TOKEN`, see relay/README.md),
@@ -60,6 +64,9 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Slides:** gets a trip ready for illustrated slide decks in Google NotebookLM: copy the trip and a storybook-style
   slide request (or save them as a file). Claude can write a richer storybook (a mood for each day, fun facts, comic
   travel days); it stays private on the trip.
+- **Slides, What we did:** a recap deck of the trip as it happened: the stops you visited, your emojis and memories, the ones
+  you skipped and trip awards. It first lists stops you did not tick. **Save the photo file** makes one PDF of this phone's
+  photos to add in NotebookLM. A time is given only when a stop was ticked on its day, on its own (not several at once).
 - **Check places:** on a trip, Claude checks that each place is still open, its hours on your dates and whether
   to book; it also runs by itself about a week before a trip. Closed places come back with an alternative to approve.
 - Stops carry a **website or booking link** (on the day and on Claude's suggestions, before you approve) and how you
