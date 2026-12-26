@@ -814,7 +814,12 @@ svg.ico { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: current
 .ph-grid figure { margin: 0; display: grid; gap: 4px; align-content: start; min-width: 0; }
 .ph-grid img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: var(--raised); }
 .ph-grid figure.gone img { opacity: .35; }
-.memo { white-space: pre-wrap; overflow-wrap: anywhere; }
+.memos { margin: 4px 0; padding-left: 1.3rem; }
+.memos li { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#rate-memos { display: grid; gap: 10px; min-width: 0; margin-bottom: 8px; }
+#rate-memos .btn-sm { margin-top: 6px; }
+#rate-memos textarea { field-sizing: content; min-height: 4.6rem; }
+#rate-memos .gone .mic-wrap, #rate-memos .gone > textarea { opacity: .45; }
 .brief-peek { white-space: pre-wrap; font-size: .9rem; line-height: 1.45; max-height: 40vh; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); margin-top: 8px; }
 
 /* ---------- kinds of stop: one colour and one icon each, everywhere (lookOf and tileEl in trips.js) ---------- */
