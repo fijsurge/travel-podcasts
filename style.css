@@ -208,6 +208,9 @@ body.v-player main { padding-bottom: 28px; }
 .search-box:focus-within { border-color: var(--focus); }
 .search-box svg { flex: none; color: var(--muted); }
 .search-box input[type=search] { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font-size: 1.05rem; padding: 12px 0; border-radius: 0; width: auto; }
+.search-box .mic-wrap { flex: 1; min-width: 0; }
+.search-box .mic-wrap > input[type=search] { width: 100%; padding-right: 52px; }
+.search-box .mic-wrap > .mic-btn { right: -6px; }
 .results { display: grid; gap: 12px; }
 .result { display: grid; grid-template-columns: 56px 1fr; gap: 12px; padding: 12px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
 .result .cover { width: 56px; border-radius: 9px; }
@@ -216,6 +219,7 @@ body.v-player main { padding-bottom: 28px; }
 .hit:first-of-type { border-top: 0; }
 .hit small { display: block; color: var(--muted); font-size: .85rem; }
 .hit span { font-size: .93rem; line-height: 1.45; }
+.found-stops .view-h { flex: 1; margin: 0; }
 mark { background: var(--hl); color: var(--hl-ink); border-radius: 3px; padding: 0 1px; }
 
 /* Create */
@@ -666,6 +670,9 @@ dialog.map-full[open] { display: flex; flex-direction: column; }
   font-size: .9rem; box-shadow: 0 6px 18px rgba(0,0,0,.25);
 }
 .undo-bar .btn-sm { flex: none; background: var(--signal); color: var(--on-signal); border-color: var(--signal); min-height: 36px; }
+.undo-bar:has(#trip-undo-rate:not([hidden])) { flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; padding: 8px 8px 8px 16px; border-radius: 24px; }
+.undo-bar:has(#trip-undo-rate:not([hidden])) > span { flex: 1 0 100%; overflow-wrap: anywhere; }
+.undo-bar:has(#trip-undo-rate:not([hidden])) .btn-sm { min-height: 44px; }
 body.has-mini .undo-bar { bottom: calc(env(safe-area-inset-bottom) + var(--tab-h) + 82px); }
 .sync-note { margin: 0 0 12px; }
 /* asking Claude */
@@ -877,6 +884,11 @@ html .day-panel .dp-time, html .so-head .dp-time { line-height: 1.2; }
 .dr-when { font-weight: 800; }
 .dr-words small { font-size: .95rem; color: var(--muted); }
 .day-row.skipped .st-name { color: var(--muted); }
+/* the row's one button (Visited, then Rate it) sits over the end of the row */
+.has-act .day-row { padding-right: 5.75rem; min-height: 4.5rem; }
+.row-act.has-ico:not(.opt):not(.icon-btn) { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 3px; width: 5rem; min-height: 3.75rem; padding: 4px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--raised); color: var(--ink); font-size: .9rem; font-weight: 650; }
+.row-act svg.ico { width: 1.6rem; height: 1.6rem; }
+.row-act.to-tick svg.ico { border: 2px solid var(--ink); border-radius: 50%; stroke: transparent; } /* an empty circle: not visited yet */
 /* Undo sits at the top of a day, so it never covers Directions and Visited. */
 body:has(#view-trips:not([hidden]) .day-top) .undo-bar { bottom: auto; top: calc(env(safe-area-inset-top) + 62px); }
 

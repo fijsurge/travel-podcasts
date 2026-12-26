@@ -373,10 +373,13 @@
   function remember(trip, label) {
     undoSnap = { json: trip ? JSON.stringify(trip) : null, all: trip ? null : JSON.stringify(trips), id: trip && trip.id, label };
   }
-  function offerUndo(text) {
+  // rate (optional): { trip, stop } ids of a place just visited, to offer rating it straight away.
+  let undoRate = null;
+  function offerUndo(text, rate) {
     $('trip-undo-text').textContent = text;
+    undoRate = rate || null; $('trip-undo-rate').hidden = !rate;
     $('trip-undo').hidden = false;
-    clearTimeout(undoT); undoT = setTimeout(() => { $('trip-undo').hidden = true; }, 9000);
+    clearTimeout(undoT); undoT = setTimeout(() => { $('trip-undo').hidden = true; }, rate ? 20000 : 9000);
   }
   function undo() {
     if (!undoSnap) return;
@@ -385,8 +388,8 @@
     save(); undoSnap = null; $('trip-undo').hidden = true;
     showToast('Undone.'); render();
   }
-  function commit(trip, label, change) {
-    remember(trip, label); change(); save(trip); offerUndo(label); render();
+  function commit(trip, label, change, rate) {
+    remember(trip, label); change(); save(trip); offerUndo(label, rate); render();
   }
 
   /* ---------- sharing: every trip is also a file in the private trips repository, through the relay ----------
@@ -1131,14 +1134,22 @@
   }
 
   function route(h) {
-    let m = h.match(/^#\/trip\/([^/]+)\/day\/(\d+)$/);
-    if (m) { cur = { page: 'day', id: decodeURIComponent(m[1]), day: parseInt(m[2], 10) }; render(true); return true; }
+    let m = h.match(/^#\/trip\/([^/]+)\/day\/(\d+)(?:\?stop=(.+))?$/);
+    if (m) {
+      cur = { page: 'day', id: decodeURIComponent(m[1]), day: parseInt(m[2], 10) };
+      if (m[3]) { // from the Search tab: show that stop, on the day it is on now
+        const id = decodeURIComponent(m[3]), trip = tripById(cur.id), at = trip && findStop(trip, id);
+        cur.found = true; if (at) { cur.day = at.d; cur.pick = id; }
+      }
+      render(true); return true;
+    }
     m = h.match(/^#\/trip\/([^/]+)$/);
     if (m) { cur = { page: 'trip', id: decodeURIComponent(m[1]), day: 0 }; render(true); syncSoon(0); return true; }
     if (h === '#/trips') { cur = { page: 'list', id: null, day: 0 }; render(true); syncSoon(0); return true; }
     return false;
   }
   function backHash() {
+    if (cur.page === 'day' && cur.found) return '#/search'; // back to the results
     if (cur.page === 'day') return '#/trip/' + encodeURIComponent(cur.id);
     return '#/trips';
   }
@@ -1478,14 +1489,69 @@
     const off = Math.round((parseISO(dayDate(trip, i)) - parseISO(todayISO())) / 864e5);
     return off === 0 ? 'Today' : off === 1 ? 'Tomorrow' : off === -1 ? 'Yesterday' : dayLabel(dayDate(trip, i));
   }
+  /* Matching stops to what was typed or said, for Find a stop (one trip) and the Search tab (every trip).
+   * Every word must start a word of the stop's name, address, notes, type or trip name. Only when nothing does are
+   * names and addresses matched loosely, so spelling never has to be right and good matches stay free of guesses. */
+  const SMALL = /^(the|de|la|le|het|of|a|an|at|in|and|to)$/;
+  const wordsIn = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f'\u2018\u2019]/g, '').split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean);
+  function findWords(q) {
+    const all = wordsIn(q).filter((w) => w.length > 1 || /[^a-z]/.test(w)), big = all.filter((w) => !SMALL.test(w));
+    return big.length ? big : all;
+  }
+  const wordHit = (q, w) => w.startsWith(q) || ((q.length >= 4 || /[^\x00-\x7f]/.test(q)) && w.includes(q));
+  const wordNear = (q, w) => q.length >= 4 && w.length >= 3 && /^[a-z]+$/.test(q) && /^[a-z]+$/.test(w) && (wordClose(q, w) || (q.length >= 5 && w.length > q.length && wordClose(q, w.slice(0, q.length))));
+  // rows: { s, trip? }. Returns copies with rank 0 (found by name) or 1 (found some other way), names first.
+  function matchStops(rows, qw) {
+    const run = (hit, more) => rows.map((r) => {
+      const name = wordsIn(r.s.name), words = name.concat(wordsIn(r.s.where), more ? wordsIn([r.s.notes, ...kindWords(r.s), r.trip ? r.trip.name : ''].join(' ')) : []);
+      const all = (list) => qw.every((w) => list.some((x) => hit(w, x)));
+      return Object.assign({}, r, { rank: all(name) ? 0 : all(words) ? 1 : 9 });
+    }).filter((r) => r.rank < 9).sort((a, b) => a.rank - b.rank);
+    const good = run(wordHit, true);
+    return good.length ? good : run((a, b) => wordHit(a, b) || wordNear(a, b), false);
+  }
+  // The Search tab's "On your trips" (app.js shows it above the episodes), or null when no stop matches.
+  const FIND_MAX = 6;
+  function searchBox(q) {
+    const qw = findWords(q);
+    if (!qw.length) return null;
+    // Trips under way or still to come first, soonest first; then past trips, latest first.
+    const past = (t) => dayDate(t, t.days.length - 1) < todayISO();
+    const list = matchStops(trips.slice().sort((a, b) => past(a) - past(b) || (past(a) ? b.start.localeCompare(a.start) : a.start.localeCompare(b.start)))
+      .flatMap((trip) => trip.days.flatMap((d, di) => d.stops.map((s) => ({ trip, di, s })))), qw);
+    if (!list.length) return null;
+    const year = (r) => (dayDate(r.trip, r.di).slice(0, 4) === todayISO().slice(0, 4) ? {} : { year: 'numeric' });
+    const day = (r, opts) => dayLabel(dayDate(r.trip, r.di), Object.assign(opts, year(r)));
+    const when = (s) => (s.status === 'done' ? 'Visited' : s.status === 'skipped' ? 'Skipped' : s.time ? clock(hm(s.time)) : s.part ? PARTS[s.part] : '');
+    let shown = FIND_MAX;
+    const box = mk('div', 'found-stops'), ul = mk('div', 'find-list'), head = mk('div', 'say-row');
+    head.append(mk('h2', 'view-h', 'On your trips'), T.speakBtn(() => list.slice(0, shown).map((r) =>
+      r.s.name + '. ' + [day(r, { weekday: 'long', day: 'numeric', month: 'long' }), when(r.s)].filter(Boolean).join(', ') + '. ' + r.trip.name + '.').join(' '), 'Read the stops aloud'));
+    const row = (r) => {
+      const s = r.s, b = btn('opt kind-opt', '', () => { location.hash = dayHash(r.trip, r.di) + '?stop=' + encodeURIComponent(s.id); }), w = mk('span', 'find-words');
+      b.dataset.icon = 'none';
+      const name = mk('span', 'st-name'); name.append(T.highlight(s.name, qw));
+      w.append(name, mk('small', '', [day(r, { weekday: 'short', day: 'numeric', month: 'short' }), when(s), ...kindWords(s)].filter(Boolean).join(' \u00b7 ')), mk('small', '', r.trip.name));
+      // Found by its address or notes: show the words that matched.
+      if (r.rank) [s.where, s.notes].forEach((t) => {
+        const low = t.toLowerCase(), at = Math.min(...qw.map((x) => { const i = low.indexOf(x); return i < 0 ? 1e9 : i; }));
+        if (at === 1e9) return;
+        const from = at > 40 ? low.indexOf(' ', at - 40) + 1 : 0, sm = mk('small', '');
+        sm.append(from ? '\u2026' : '', T.highlight(t.slice(from, from + 110), qw), from + 110 < t.length ? '\u2026' : '');
+        w.append(sm);
+      });
+      b.append(tileEl(s), w); return b;
+    };
+    ul.append(...list.slice(0, shown).map(row));
+    box.append(head, ul);
+    if (list.length > shown) {
+      const more = btn('ghost wide', 'See all ' + list.length + ' stops', () => { shown = list.length; ul.append(...list.slice(FIND_MAX).map(row)); more.remove(); });
+      box.append(more);
+    }
+    return box;
+  }
   /* Find a stop anywhere in the trip: by name, type or place (spelling need not be right), or by what is closest to
    * the phone (worked out on the phone; nothing is sent). Before typing it lists what is still to come, soonest first. */
-  function stopScore(s, qw) {
-    const name = plain(s.name).split(' '), rest = plain(kindWords(s).join(' ') + ' ' + s.where + ' ' + s.notes).split(' ');
-    const at = (w) => (name.some((x) => x.startsWith(w)) ? 3 : name.some((x) => x.length > 2 && w.length > 2 && wordClose(w, x)) ? 2 : rest.some((x) => x.startsWith(w)) ? 1 : 0);
-    const hits = qw.map(at);
-    return hits.every(Boolean) ? hits.reduce((a, b) => a + b, 0) / qw.length : 0;
-  }
   function openFind(trip) {
     $('sact-title').textContent = 'Find a stop';
     const box = $('sact-opts'); box.textContent = '';
@@ -1504,10 +1570,10 @@
     const note = mk('p', 'fine find-note'); note.setAttribute('role', 'status');
     const list = mk('div', 'find-list');
     const draw = (at) => {
-      const qw = plain(inp.value).split(' ').filter(Boolean);
+      const qw = findWords(inp.value);
       let hits;
       if (at) hits = all.filter((x) => hasLoc(x.s)).map((x) => Object.assign({}, x, { d: metres(at, x.s) })).sort((a, b) => a.d - b.d).slice(0, 8);
-      else if (qw.length) hits = all.map((x) => ({ x, n: stopScore(x.s, qw) })).filter((h) => h.n).sort((a, b) => b.n - a.n || a.x.past - b.x.past).map((h) => h.x);
+      else if (qw.length) hits = matchStops(all, qw).sort((a, b) => a.rank - b.rank || a.past - b.past);
       else hits = all.filter((x) => !x.past);
       note.textContent = at ? (hits.length ? 'Closest to you first:' : 'No stops have a map pin yet.') : qw.length ? (hits.length ? plural(hits.length, 'stop') + ' found' : 'No stop like that on this trip.') : hits.length ? 'Still to come:' : 'Nothing still to come.';
       list.textContent = '';
@@ -1814,7 +1880,13 @@
         const fc = facesEl(s); if (fc) words.append(fc);
         b.append(tileEl(s), words, window.TPUI.ico('chevron-right'));
         b.addEventListener('click', () => openStopActs(trip, di, s));
-        li.append(b, kindTap(trip, s, 'kind-tap')); ol.append(li);
+        li.append(b, kindTap(trip, s, 'kind-tap'));
+        // One tap from the list: Visited, and once visited, Rate it. Not for days still to come.
+        const act = dayDate(trip, di) > todayISO() ? null
+          : s.status === 'todo' ? btn('row-act to-tick', 'Visited', () => setStatus(trip, s, 'done'), 'Mark ' + s.name + ' as visited')
+            : s.status === 'done' && s.kind !== 'travel' ? btn('row-act', 'Rate it', () => openRate(trip, s), 'Rate ' + s.name) : null;
+        if (act) { b.lastElementChild.remove(); li.className = 'has-act'; li.append(act); }
+        ol.append(li);
       });
       box.append(ol);
     }
@@ -1889,7 +1961,8 @@
   function setStatus(trip, s, status) {
     const label = status === 'done' ? s.name + ' visited.' : status === 'skipped' ? s.name + ' skipped.' : s.name + ' back on the list.';
     if (cur.page === 'day') cur.pick = null; // back to whatever is next
-    commit(trip, label, () => { s.status = status; s.at = status === 'todo' ? null : Date.now(); });
+    commit(trip, label, () => { s.status = status; s.at = status === 'todo' ? null : Date.now(); },
+      status === 'done' && s.kind !== 'travel' ? { trip: trip.id, stop: s.id } : null);
   }
 
   /* ---------- rating a place: any emojis; saved in one go when the sheet closes ---------- */
@@ -3103,6 +3176,11 @@
   /* ---------- wiring ---------- */
   function wire() {
     $('trip-undo-btn').addEventListener('click', undo);
+    $('trip-undo-rate').addEventListener('click', () => {
+      const trip = undoRate && tripById(undoRate.trip), at = trip && findStop(trip, undoRate.stop); // looked up again: a sync may have replaced it
+      $('trip-undo').hidden = true;
+      if (at) openRate(trip, at.s);
+    });
     $('tf-save').addEventListener('click', saveTripForm);
     $('rj-send').addEventListener('click', sendReject);
     ['tf-start', 'tf-days'].forEach((id) => { $(id).addEventListener('input', tfUpdate); $(id).addEventListener('change', tfUpdate); });
@@ -3156,5 +3234,5 @@
   setInterval(() => { if (tripsVisible() && !document.hidden) runSync(); else drawSync(); }, 60000);
   syncSoon(3000);
 
-  window.TPTrips = { route, backHash, listenNow, onTrip, _test: { tripBrief, slidePrompt, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
+  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
 })();

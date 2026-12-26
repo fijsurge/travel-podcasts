@@ -36,13 +36,16 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Change plans:** running late, skip the next stop, do another stop first, or add one.
 - **Find a stop** (on a day and on the trip page): search the whole trip by name or type, or show the closest stops
   (worked out on the phone). It says which day each one is on; **Do it today** makes it the next stop.
+- **Search tab:** finds stops on all your trips by name, address, notes or type, then episodes. Spelling can be a
+  little off. Tap a stop to open it on its day. Works offline.
 - **Days** (at the end of a day): the row opens on the day shown, with the days around it in view.
 - **Wrong type?** Tap a stop's icon to change it: in the day's list, on the stop itself, or the ringed square at the top.
 - **Edit this day** (below the list): change times in place and move stops up or down.
 - **Order:** a new stop goes where its time fits. With no time, a stop added today goes after the last one you visited.
   Change it with **Place in the day** on the stop, or **Move it** under **More choices** on the stop.
 - **Rate it:** on a visited stop, pick any emojis, as many as you like (😀 🍾 🍾). What they mean is up to you. They
-  show on the day and the trip page. When both phones rate a place, the emojis from both are kept.
+  show on the day and the trip page. In the day's list, up to today, each stop has its own **Visited** button, then
+  **Rate it**; the message after Visited offers **Rate it** too. When both phones rate a place, the emojis from both are kept.
 - **We are running late** (in Change plans): the app suggests new times for the rest of the day, keeps fixed bookings, and moves what no longer
   fits to the next day. **Fit it back in** finds the best spot for a skipped stop. Nothing changes until you tap Apply.
 - Every change shows an **Undo** button. With the request relay set up (and its `TRIPS_TOKEN`, see relay/README.md),
