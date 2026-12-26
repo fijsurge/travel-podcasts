@@ -99,6 +99,19 @@
   }
   const stayText = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 40).trim() : '');
   const setStay = (day, v) => { if (stayText(v)) day.stay = stayText(v); else delete day.stay; };
+  // The packing list: items (left out while it is the usual list) and, for each day you move, what is ticked.
+  const PACK = ['Chargers', 'Medicines', 'Passports', 'Look in the safe', 'Look under the bed'];
+  const packList = (v) => [...new Set((Array.isArray(v) ? v : []).map(stayText).filter(Boolean))].slice(0, 40);
+  function normPack(p) {
+    if (!p || typeof p !== 'object') return undefined;
+    const done = {};
+    Object.entries(p.done && typeof p.done === 'object' ? p.done : {}).slice(0, 60).forEach(([k, v]) => { const l = packList(v); if (l.length) done[k] = l; });
+    const items = Array.isArray(p.items) && asText(packList(p.items)) !== asText(PACK) ? packList(p.items) : undefined;
+    return items || Object.keys(done).length ? { ...(items ? { items } : {}), done } : undefined;
+  }
+  const packItems = (trip) => (trip.pack && trip.pack.items) || PACK;
+  const packTicks = (trip, day) => ((trip.pack && trip.pack.done[trip.days[day].id]) || []);
+  const allPacked = (trip, day) => packItems(trip).every((x) => packTicks(trip, day).includes(x));
   function normTrip(t) {
     t = t || {};
     const days = Array.isArray(t.days) && t.days.length ? t.days : [{ stops: [] }];
@@ -115,6 +128,7 @@
       tz: goodTz(t.tz) || undefined,                // the time zone the trip's times are in (for calendars)
       cal: normCal(t.cal),
       brief: normBrief(t.brief),                    // Claude's storybook brief for NotebookLM slides
+      pack: normPack(t.pack),
     };
   }
   function normBrief(b) {
@@ -424,6 +438,13 @@
     base = base || remote;
     const out = clone(remote);
     ['name', 'start', 'tz', 'cal', 'brief', 'checked', 'checkAsked'].forEach((f) => { if (asText(local[f]) !== asText(base[f])) { if (local[f] === undefined) delete out[f]; else out[f] = clone(local[f]); } });
+    // Both phones may tick the packing list on the same evening: keep what each one ticked, added or removed.
+    if (asText(local.pack) !== asText(base.pack)) {
+      const both = (b, l, r) => r.filter((x) => l.includes(x) || !b.includes(x)).concat(l.filter((x) => !b.includes(x) && !r.includes(x)));
+      const ticks = (t, k) => (t.pack && t.pack.done && t.pack.done[k]) || [], done = {};
+      new Set([base, local, remote].flatMap((t) => Object.keys((t.pack && t.pack.done) || {}))).forEach((k) => { done[k] = both(ticks(base, k), ticks(local, k), ticks(remote, k)); });
+      out.pack = { items: both(packItems(base), packItems(local), packItems(remote)), done };
+    }
     const bDays = new Set(base.days.map((d) => d.id)), lDays = new Set(local.days.map((d) => d.id));
     out.days = out.days.filter((d) => !(bDays.has(d.id) && !lDays.has(d.id)));
     local.days.forEach((d, i) => { if (!bDays.has(d.id) && !out.days.some((x) => x.id === d.id)) out.days.splice(Math.min(i, out.days.length), 0, { id: d.id, stops: [] }); });
@@ -1686,6 +1707,13 @@
     });
     return out;
   }
+  // The days you change towns, and the day you go home: { day, name, n (nights there), home }.
+  function movesOf(trip) {
+    const legs = legsOf(trip), out = legs.filter((l, i) => i && l.name && legs[i - 1].name).map((l) => ({ day: l.from, name: l.name, n: l.n }));
+    if (nightsOf(trip)) out.push({ day: nightsOf(trip), name: 'home', n: 0, home: true });
+    return out;
+  }
+  const moveWords = (m) => (m.home ? 'Get ready to go home' : 'Get ready to move');
   // What the card says, as words (so it can be shown and read aloud). at: the day index now, below 0 before the trip.
   function progressOf(trip, at) {
     const legs = legsOf(trip), chosen = legs.some((l) => l.name), over = at >= trip.days.length;
@@ -1700,6 +1728,15 @@
       p.next = at < 0 ? 'First: ' + to.name + ', ' + plural(to.n, 'night')
         : 'Next move: ' + (away === 1 ? 'tomorrow' : dayLabel(dayDate(trip, to.from), away < 7 ? { weekday: 'long' } : { weekday: 'long', day: 'numeric', month: 'long' })) + ', to ' + to.name;
     }
+    // The day before a move the card is about the move; so is the morning of one, until everything is ticked.
+    const moves = movesOf(trip), today = moves.find((m) => m.day === at), soon = moves.find((m) => m.day === at + 1);
+    p.move = at < 0 ? null : (today && nowMin() < (soon ? 12 : 15) * 60 && !allPacked(trip, at) && today) || soon || null;
+    if (p.move) {
+      const packed = allPacked(trip, p.move.day);
+      if (!p.move.home) { p.title = (p.move === soon ? 'Tomorrow: ' : 'Today: ') + p.move.name; p.sub = p.move.n === 1 ? 'You have one night there' : 'You have ' + p.move.n + ' nights there'; }
+      p.going = p.move === today; // still packing: not in the next town yet
+      p.next = packed ? 'You are packed and ready.' : p.move === today ? (today.home ? 'You travel home today.' : 'You move to ' + today.name + ' today.') : 'Tonight is a good night to ' + (soon.home ? 'pack.' : 'repack.');
+    }
     const done = trip.days.flatMap((d) => d.stops).filter((s) => s.status === 'done');
     const places = done.filter((s) => s.kind !== 'travel').length, memos = done.reduce((n, s) => n + memosOf(s).length, 0);
     if (places) p.sofar = (over ? 'You did all this: ' : 'So far: ') + plural(places, 'place') + ' visited' + (memos ? ', ' + memos + (memos === 1 ? ' memory' : ' memories') : '');
@@ -1709,14 +1746,20 @@
   }
   function progressWords(p) {
     const named = p.legs.filter((l) => l.name);
-    return [p.title, p.day, named.length > 1 ? 'You stay in ' + named.map((l) => l.name + ' for ' + plural(l.n, 'night')).join(', then ') : '', p.next, p.sofar].filter(Boolean).map((t) => t + (/!$/.test(t) ? '' : '.')).join(' ');
+    return [p.title, p.sub, p.day, named.length > 1 ? 'You stay in ' + named.map((l) => l.name + ' for ' + plural(l.n, 'night')).join(', then ') : '', p.next, p.sofar].filter(Boolean).map((t) => t + (/[.!]$/.test(t) ? '' : '.')).join(' ');
+  }
+  // The part before the colon is the label, in bold.
+  function labelLine(icon, text, cls) {
+    const el = mk('p', 'pg-line' + (cls || '')), w = mk('span'), k = text.indexOf(':') + 1;
+    w.append(mk('strong', '', text.slice(0, k)), text.slice(k)); el.append(icon, w); return el;
   }
   function progressCard(trip) {
     const p = progressOf(trip, Math.round((parseISO(todayISO()) - parseISO(trip.start)) / 864e5));
     if (!p.show) return null;
-    const box = mk('section', 'pg'); box.setAttribute('aria-label', 'How the trip is going');
+    const box = mk('section', 'pg' + (p.move ? ' move' : '')); box.setAttribute('aria-label', 'How the trip is going');
     const top = mk('div', 'pg-top'), head = mk('div');
     head.append(mk('h2', '', p.title));
+    if (p.sub) head.append(mk('p', '', p.sub));
     if (p.day) { // "of 10" only when asked for
       const d = btn('pg-day', p.day, () => { d.lastChild.textContent = d.lastChild.textContent === p.day ? p.day + ' of ' + trip.days.length : p.day; });
       d.textContent = ''; d.dataset.icon = 'calendar-days'; d.append(mk('span', '', p.day)); head.append(d);
@@ -1724,11 +1767,10 @@
     top.append(head, T.speakBtn(() => progressWords(p), 'Read this aloud'));
     box.append(top);
     if (p.legs.length > 1 && p.legs.some((l) => l.name)) box.append(pathEl(p));
-    // The part before the colon is the label, in bold.
-    const line = (icon, text, cls) => { const el = mk('p', 'pg-line' + (cls || '')), w = mk('span'), k = text.indexOf(':') + 1; w.append(mk('strong', '', text.slice(0, k)), text.slice(k)); el.append(icon, w); box.append(el); };
-    if (p.next) line(window.TPUI.ico('luggage'), p.next);
+    if (p.next) box.append(labelLine(window.TPUI.ico('luggage'), p.next));
+    if (p.move) box.append(btn('primary wide', moveWords(p.move), () => openPack(trip, p.move)));
     if (p.missing) box.append(btn('ghost wide', 'Choose where you stay', () => openStays(trip)));
-    if (p.sofar) line(window.TPUI.ico('star'), p.sofar, ' pg-sofar');
+    if (p.sofar) box.append(labelLine(window.TPUI.ico('star'), p.sofar, ' pg-sofar'));
     return box;
   }
   function pathEl(p) {
@@ -1739,7 +1781,7 @@
       if (was) { const t = window.TPUI.ico('check'); b.append(t); }
       b.append(l.name || 'Not chosen');
       w.append(b);
-      if (here) { w.append(mk('small', '', 'You are here')); li.setAttribute('aria-current', 'step'); }
+      if (here) { w.append(mk('small', '', p.going ? 'Going today' : 'You are here')); li.setAttribute('aria-current', 'step'); }
       w.append(mk('small', 'nights', plural(l.n, 'night') + (was ? ', done' : '')));
       li.append(mk('i'), w); ol.append(li);
     });
@@ -1753,6 +1795,140 @@
     }).observe(ol);
     else ol.classList.add('list');
     return ol;
+  }
+
+  /* ---------- getting ready to move: what to keep on top, worked out from the plan, and a list to tick ---------- */
+  let pk = null; // { id, dayId, removed }
+  // What the plan says you will need: [{ icon, text }].
+  function packPlan(trip, m) {
+    const out = [], when = (i, s) => dayLabel(dayDate(trip, i), m.n < 7 ? { weekday: 'long' } : { weekday: 'long', day: 'numeric', month: 'long' }) + (s && s.time ? ', ' + clock(hm(s.time)) : '');
+    const ico = window.TPUI.ico, on = (a, b, ok) => trip.days.slice(a, b).flatMap((d, i) => d.stops.filter((s) => s.status === 'todo' && ok(s)).map((s) => ({ s, di: a + i }))).slice(0, 4);
+    on(m.day, m.day + 1, (s) => s.kind === 'travel').forEach(({ s }) => out.push({ icon: ico('train-front'), text: 'Travel: ' + s.name + (s.time ? ', ' + clock(hm(s.time)) : '') }));
+    if (m.home) return out;
+    out.push({ icon: ico('shirt'), text: 'Clothes: ' + (m.n + 1) + ' days, ' + when(m.day) + ' to ' + when(m.day + m.n) });
+    // The day you leave again is left out: its evening is in the next town.
+    const evening = (s) => (s.time ? hm(s.time) >= 17 * 60 : s.part === 'evening');
+    on(m.day, m.day + m.n, (s) => lookOf(s) === 'meal' && bookedWord(s) && evening(s)).forEach(({ s, di }) => out.push({ icon: ico('utensils'), text: 'Something nice: ' + s.name + ', ' + when(di, s) }));
+    on(m.day, m.day + m.n, (s) => lookOf(s) === 'booking').forEach(({ s, di }) => out.push({ icon: ico('ticket'), text: 'Tickets: ' + s.name + ', ' + when(di, s) }));
+    return out;
+  }
+  function openPack(trip, m) {
+    pk = { id: trip.id, dayId: trip.days[m.day].id, removed: [], edit: false };
+    $('pack-title').textContent = moveWords(m);
+    $('pack-sub').textContent = m.home ? '' : 'To ' + m.name + ', ' + dayLabel(dayDate(trip, m.day), { weekday: 'long', day: 'numeric', month: 'long' }) + '.';
+    $('pack-sub').hidden = m.home;
+    const top = $('pack-top'), plan = packPlan(trip, m); top.textContent = '';
+    if (m.n === 1) top.append(labelLine(window.TPUI.ico('backpack'), 'Just one night: pack a small bag. Leave the suitcase shut.'));
+    if (plan.length) top.append(mk('h3', 'sec', m.home ? 'Your journey' : 'Keep on top'));
+    plan.forEach((x) => top.append(labelLine(x.icon, x.text)));
+    $('pack-new').value = '';
+    drawPack();
+    drawWeather(trip, m);
+    $('dlg-pack').showModal();
+  }
+  /* The forecast for the next town (Open-Meteo: free, no key). It is sent only a rounded place, never the trip or its
+   * dates, and the last forecast for each place is kept on the phone for when there is no connection. */
+  const WX_DAYS = 16, WX_FRESH = 3 * 36e5, WX_KEEP = 4 * 864e5;
+  const degrees = (c) => Math.round(c * 9 / 5 + 32); // the family reads Fahrenheit, whatever the phone's language
+  // Where the town is: a pinned stop with the town in its address, else the town looked up by name, else the middle of the pins.
+  async function townAt(trip, m) {
+    const pins = trip.days.slice(m.day, m.day + m.n).flatMap((d) => d.stops).filter(hasLoc), name = m.name.toLowerCase();
+    const inTown = pins.find((s) => s.where.toLowerCase().split(',').some((x) => x.replace(/\S*\d\S*/g, '').trim() === name));
+    if (inTown) return inTown;
+    const mid = (k) => pins.map((s) => s[k]).sort((a, b) => a - b)[Math.floor(pins.length / 2)];
+    const near = pins.length ? { lat: mid('lat'), lon: mid('lon') } : trip.days.flatMap((d) => d.stops).find(hasLoc) || null;
+    try { const hit = (await photon(m.name, near)).find((x) => wordClose(plain(m.name), plain(x.name))); if (hit) return hit; } catch (e) { /* no search: use the pins */ }
+    return pins.length ? near : null;
+  }
+  async function forecast(trip, m) {
+    const saved = store.get('tp.weather', {}) || {}, key = m.name.toLowerCase() + '|' + trip.id, old = saved[key];
+    if (old && Date.now() - old.at < WX_FRESH) return old;
+    try {
+      const at = await townAt(trip, m); if (!at) throw new Error('no place');
+      const d = (await getJson('https://api.open-meteo.com/v1/forecast?latitude=' + at.lat.toFixed(1) + '&longitude=' + at.lon.toFixed(1) +
+        '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,snowfall_sum,wind_speed_10m_max,uv_index_max&timezone=auto&forecast_days=' + WX_DAYS)).daily;
+      const days = d.time.map((date, i) => ({ date, hi: num(d.temperature_2m_max[i]), lo: num(d.temperature_2m_min[i]), mm: num(d.precipitation_sum[i]) || 0, rain: num(d.precipitation_probability_max[i]), snow: num(d.snowfall_sum[i]) || 0, wind: num(d.wind_speed_10m_max[i]) || 0, uv: num(d.uv_index_max[i]) || 0 })).filter((x) => x.hi != null && x.lo != null);
+      const keep = Object.fromEntries(Object.entries(saved).filter(([, v]) => v && Date.now() - v.at < WX_KEEP));
+      keep[key] = { at: Date.now(), days }; store.set('tp.weather', keep);
+      return keep[key];
+    } catch (e) { return old && Date.now() - old.at < WX_KEEP ? old : null; }
+  }
+  // What to pack for these days: [{ icon, text }], the weather itself first.
+  function wearFor(days) {
+    const ico = window.TPUI.ico, out = [], lo = Math.min(...days.map((d) => d.lo)), hi = Math.max(...days.map((d) => d.hi));
+    const snow = days.filter((d) => d.snow >= 1), wet = days.filter((d) => d.mm >= 1 && (d.rain == null || d.rain >= 50) && !snow.includes(d));
+    const which = (l) => { const n = l.map((d) => dayLabel(d.date, { weekday: 'long' })); return l.length === days.length && l.length > 1 ? 'every day' : l.length > 3 ? 'on ' + l.length + ' days' : n.length > 1 ? n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1] : n[0]; };
+    out.push({ icon: ico('cloud-sun'), text: 'Weather: ' + degrees(lo) + ' to ' + degrees(hi) + '\u00b0F' + (snow.length ? ', with snow' : wet.length ? ', with some rain' : ', mostly dry') });
+    if (snow.length) out.push({ icon: ico('snowflake'), text: 'Warm boots: snow is likely ' + which(snow) });
+    if (wet.length) out.push({ icon: ico('umbrella'), text: 'Rain coat: rain is likely ' + which(wet) });
+    if (hi <= 7) out.push({ icon: ico('thermometer'), text: 'Warm coat: bring a hat and gloves too' });
+    else if (hi <= 15) out.push({ icon: ico('thermometer'), text: 'Warm layers: it stays cool all day' });
+    else if (lo <= 12) out.push({ icon: ico('thermometer'), text: 'One warm layer: mornings and evenings are cool' });
+    if (hi >= 24) out.push({ icon: ico('shirt'), text: 'Light clothes: it gets warm' });
+    if (days.some((d) => d.uv >= 6)) out.push({ icon: ico('sun'), text: 'Sun cream: the sun is strong' });
+    const windy = days.filter((d) => d.wind >= 50);
+    if (windy.length) out.push({ icon: ico('wind'), text: 'Windproof coat: strong wind ' + which(windy) });
+    return out;
+  }
+  async function drawWeather(trip, m) {
+    const box = $('pack-wx'), mine = pk; box.textContent = ''; box.hidden = m.home;
+    if (m.home) return;
+    const say = (t) => box.append(mk('p', 'fine', t));
+    box.append(mk('h3', 'sec', 'For the weather'));
+    const last = dayDate(trip, m.day + m.n), first = [dayDate(trip, m.day), todayISO()].sort()[1];
+    if (first > addDays(todayISO(), WX_DAYS - 1)) { say('The forecast comes about two weeks before.'); return; }
+    say('Looking at the forecast\u2026');
+    const f = await forecast(trip, m);
+    if (pk !== mine) return; // another list was opened meanwhile
+    box.lastChild.remove();
+    const days = f ? f.days.filter((d) => d.date >= first && d.date <= last) : [];
+    if (!days.length) { say(T.online() ? 'No forecast just now. Try again later.' : 'You are offline. The forecast shows when you are back online.'); return; }
+    wearFor(days).forEach((x) => box.append(labelLine(x.icon, x.text)));
+    if (Date.now() - f.at > WX_FRESH) say('Saved ' + dayLabel(iso(new Date(f.at)), { weekday: 'long' }) + '. It updates when you are online.');
+    else if (first > addDays(todayISO(), 6)) say('This may change. Look again the day before.');
+    const by = mk('p', 'fine'), a = mk('a', '', 'Open-Meteo'); a.href = 'https://open-meteo.com/'; a.target = '_blank'; a.rel = 'noopener';
+    by.append('Forecast from ', a, '.'); box.append(by);
+  }
+  // Every tick is saved at once. The trip is looked up each time, as a sync may have replaced it.
+  function setPack(change) {
+    const trip = tripById(pk.id); if (!trip) return;
+    const p = { items: packItems(trip).slice(), done: Object.assign({}, trip.pack && trip.pack.done) };
+    change(p); trip.pack = normPack(p); save(trip);
+  }
+  function drawPack() {
+    const trip = tripById(pk.id), di = trip ? trip.days.findIndex((d) => d.id === pk.dayId) : -1;
+    if (di < 0) { $('dlg-pack').close(); return; }
+    const ul = $('pack-list'), ticks = packTicks(trip, di); ul.textContent = '';
+    const items = packItems(trip);
+    items.concat(pk.edit ? pk.removed.filter((x) => !items.includes(x)) : []).forEach((x) => {
+      const li = mk('li'), gone = !items.includes(x);
+      if (pk.edit) { // a removed thing stays in sight, so it can be put back
+        li.className = gone ? 'gone' : '';
+        const b = btn('ghost small', gone ? 'Put back' : 'Remove', () => {
+          if (gone) { pk.removed = pk.removed.filter((y) => y !== x); setPack((p) => p.items.push(x)); } else { pk.removed.push(x); setPack((p) => { p.items = p.items.filter((y) => y !== x); }); }
+          drawPack();
+        }, (gone ? 'Put back ' : 'Remove ') + x);
+        b.dataset.icon = gone ? 'undo-2' : 'trash-2';
+        li.append(mk('span', '', x), b);
+      } else {
+        const lab = mk('label'), c = mk('input'); c.type = 'checkbox'; c.checked = ticks.includes(x);
+        c.addEventListener('change', () => { setPack((p) => { const was = (p.done[pk.dayId] || []).filter((y) => y !== x); p.done[pk.dayId] = c.checked ? was.concat(x) : was; }); packState(); });
+        lab.append(c, mk('span', '', x)); li.append(lab);
+      }
+      ul.append(li);
+    });
+    $('pack-add').hidden = !pk.edit;
+    $('pack-edit').hidden = pk.edit;
+    packState();
+  }
+  function packState() {
+    const trip = tripById(pk.id), di = trip ? trip.days.findIndex((d) => d.id === pk.dayId) : -1;
+    $('pack-ok').textContent = di >= 0 && !pk.edit && packItems(trip).length && allPacked(trip, di) ? 'You are packed and ready.' : '';
+  }
+  function addPack() {
+    const v = stayText($('pack-new').value); if (!v) return;
+    setPack((p) => { if (!p.items.some((x) => x.toLowerCase() === v.toLowerCase())) p.items.push(v); });
+    $('pack-new').value = ''; drawPack();
   }
 
   /* ---------- where you stay: a town and its nights, in order ---------- */
@@ -2510,6 +2686,8 @@
       box.lastChild.disabled = waiting;
     }
     opt('Calendar', trip.cal && trip.cal.on ? 'On for this trip' : 'Put this trip in your calendar', () => openCal(trip));
+    const mv = progressOf(trip, Math.round((parseISO(todayISO()) - parseISO(trip.start)) / 864e5)).move || movesOf(trip).find((m) => dayDate(trip, m.day) > todayISO());
+    if (mv) opt(moveWords(mv), (mv.home ? '' : 'To ' + mv.name + ', ') + dayLabel(dayDate(trip, mv.day), { weekday: 'long', day: 'numeric', month: 'long' }), () => openPack(trip, mv));
     if (nightsOf(trip)) opt('Where you stay', legsOf(trip).filter((l) => l.name).map((l) => l.name).join(', ') || 'Choose the town for each night', () => openStays(trip));
     opt('Slides', 'Before the trip, or what we did', () => openSlides(trip));
     opt('Save a copy', 'A file you can keep or open on another phone', () => exportTrip(trip));
@@ -3634,6 +3812,12 @@
       if (at) openRate(trip, at.s);
     });
     $('tf-save').addEventListener('click', saveTripForm);
+    $('pack-edit').addEventListener('click', () => { pk.edit = true; drawPack(); });
+    $('pack-put').addEventListener('click', addPack);
+    $('pack-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addPack(); } });
+    // Done leaves the list as ticks first when it was being changed; a typed word is never lost.
+    $('pack-done').addEventListener('click', () => { if (!pk.edit) { $('dlg-pack').close(); return; } addPack(); pk.edit = false; pk.removed = []; drawPack(); });
+    $('dlg-pack').addEventListener('close', () => { if (pk && pk.edit) addPack(); render(); });
     $('stay-add').addEventListener('click', addStay);
     $('stay-save').addEventListener('click', saveStays);
     $('rj-send').addEventListener('click', sendReject);
@@ -3696,5 +3880,5 @@
   // Photos whose stop is gone from every trip (and from Recently deleted) are cleared after a while.
   setTimeout(() => P.sweep([...trips, ...binList().map((x) => x.trip)].flatMap((t) => (t.days || []).flatMap((d) => (d.stops || []).map((s) => s.id)))).catch(() => {}), 15000);
 
-  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn } };
+  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan, wearFor } };
 })();

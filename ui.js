@@ -35,6 +35,7 @@
     [/check places|checking places/i, 'badge-check'],
     [/^slides|make slides|storybook/i, 'book-open'], [/open notebooklm/i, 'globe'],
     [/running behind|rework|min late/i, 'alarm-clock'], [/fit it back in|better time/i, 'clock'],
+    [/^get ready to/i, 'luggage'],
     [/where you (stay|are staying)/i, 'bed-double'],
     [/^rate\b/i, 'smile'],
     [/mark as visited|^visited/i, 'check'], [/^change plans/i, 'arrow-left-right'], [/put back on the list|bring back|^undo/i, 'undo-2'], [/^skip/i, 'skip-forward'],

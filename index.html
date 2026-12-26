@@ -792,6 +792,27 @@
   </form>
 </dialog>
 
+<!-- Getting ready to move to the next town, or home (trips.js, openPack) -->
+<dialog id="dlg-pack">
+  <form method="dialog" class="sheet" autocomplete="off">
+    <h2 id="pack-title">Get ready to move</h2>
+    <p class="fine" id="pack-sub"></p>
+    <div id="pack-top"></div>
+    <div id="pack-wx" aria-live="polite"></div>
+    <h3 class="sec">Before you go</h3>
+    <ul id="pack-list"></ul>
+    <p class="pack-ok" id="pack-ok" role="status"></p>
+    <div id="pack-add" hidden>
+      <label class="field">Add your own
+        <input id="pack-new" type="text" maxlength="40" placeholder="Umbrella">
+      </label>
+      <button class="ghost wide" id="pack-put" type="button">Add to the list</button>
+    </div>
+    <button class="ghost wide" id="pack-edit" type="button" data-icon="pencil">Change the list</button>
+    <button class="primary wide" id="pack-done" type="button">Done</button>
+  </form>
+</dialog>
+
 <!-- Where you stay each night (trips.js, openStays) -->
 <dialog id="dlg-stay">
   <form method="dialog" class="sheet" autocomplete="off">
