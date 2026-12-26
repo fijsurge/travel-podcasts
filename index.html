@@ -773,9 +773,9 @@
 <dialog id="dlg-rate">
   <form method="dialog" class="sheet">
     <h2 id="rate-title" tabindex="-1" autofocus></h2>
-    <label class="field">What do you want to remember? (optional)
-      <textarea id="rate-memo" rows="2" maxlength="2000" placeholder="A funny moment, a great dish"></textarea>
-    </label>
+    <h3 class="sec">What do you want to remember?</h3>
+    <div id="rate-memos" role="group" aria-label="Your memories"></div>
+    <button class="ghost wide" id="rate-memo-add" type="button">Add another memory</button>
     <div id="rate-photos" class="ph-grid" role="group" aria-label="Photos"></div>
     <button class="ghost wide" id="rate-ph-add" type="button" data-icon="image-plus">Add photos</button>
     <input id="rate-ph-file" type="file" accept="image/*" multiple hidden>

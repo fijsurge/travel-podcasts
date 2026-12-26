@@ -51,7 +51,11 @@
   const EMOJI = /\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]?[\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]?)*/gu;
   const RATE_MAX = 30;
   const emojisIn = (v) => String(v).match(EMOJI) || [];
-  const MEMO_MAX = 2000; // stop.memo: what the family wants to remember about it
+  // stop.memo: what the family wants to remember about it. One text, with a blank line between memories (so phones on
+  // an older version, which know one memory a stop, keep them all). memosOf() and joinMemos() turn it into a list and back.
+  const MEMO_MAX = 12000, MEMOS_MAX = 10;
+  const memosOf = (s) => String((s && s.memo) || '').split(/\n\s*\n/).map((t) => t.trim()).filter(Boolean);
+  const joinMemos = (list) => list.map((t) => t.trim().replace(/\n\s*\n/g, '\n')).filter(Boolean).join('\n\n').slice(0, MEMO_MAX).trim();
   const normRate = (r) => (Array.isArray(r) ? r.flatMap(emojisIn).slice(0, RATE_MAX) : []);
   // Shown first in the sheet, after the ones already used on trips. Only a shortcut: the keyboard has the rest.
   const QUICK = ['😀', '😍', '🤩', '😋', '😂', '😌', '😐', '🙁', '😴', '😡', '🤯', '🥳', '🍾', '🥂', '🍷', '🍺', '☕', '🍕', '🍰', '⭐', '❤️', '🔥', '👍', '👎', '🎉', '📸', '🎨', '🎵', '🌅', '🌊', '🌧️', '💸'];
@@ -449,8 +453,10 @@
             item.rate = less(item.rate, less(bs.s.rate, ls.rate)).concat(less(ls.rate, bs.s.rate));
             return;
           }
-          if (key === 'memo' && ls.memo && item.memo && asText(item.memo) !== asText(bs.s.memo)) { // both phones wrote one: keep both
-            item.memo = item.memo.includes(ls.memo) ? item.memo : ls.memo.includes(item.memo) ? ls.memo : item.memo + '\n' + ls.memo;
+          if (key === 'memo' && asText(item.memo) !== asText(bs.s.memo)) { // both phones changed them: keep what each one wrote
+            const was = memosOf(bs.s), here = memosOf(ls), there = memosOf(item);
+            const all = there.filter((t) => here.includes(t) || !was.includes(t)).concat(here.filter((t) => !was.includes(t) && !there.includes(t)));
+            if (all.length) item.memo = joinMemos(all); else delete item.memo;
             return;
           }
           if (ls[key] === undefined) delete item[key]; else item[key] = clone(ls[key]);
@@ -1456,7 +1462,7 @@
     const leg = prev && legInfo(prev, s, travelMin(prev, s));
     if (leg && !leg.quiet) out.push('From ' + prev.name + ': ' + leg.text.replace(/ min walk\b/g, ' minute walk').replace(/ min\b/g, ' minutes').replace(/\. That is far on foot: tap to choose a bus or taxi/, ', which is far on foot') + '.');
     placeNotes(s).forEach((n) => out.push(n.text + '.'));
-    if (s.memo) out.push('Your memory: ' + s.memo + (/[.!?]$/.test(s.memo) ? '' : '.'));
+    if (s.memo) out.push((memosOf(s).length > 1 ? 'Your memories: ' : 'Your memory: ') + memosOf(s).map((t) => t + (/[.!?]$/.test(t) ? '' : '.')).join(' '));
     if (s.notes) out.push('Notes: ' + s.notes);
     return out.join(' ');
   }
@@ -1981,13 +1987,16 @@
     p.setAttribute('role', 'img'); p.setAttribute('aria-label', 'Rated: ' + s.rate.join(' '));
     return p;
   }
-  let rating = null; // { trip, s, picked, photos, gone: ids of photos to delete on closing }
-  function openRate(trip, s) {
-    rating = { trip, s, picked: (s.rate || []).slice(), photos: [], gone: new Set() };
+  let rating = null; // { trip, s, picked, memos: [{ el, gone }], photos, gone: ids of photos to delete on closing }
+  // more: start with an empty box after the memories already there.
+  function openRate(trip, s, more) {
+    rating = { trip, s, picked: (s.rate || []).slice(), memos: [], photos: [], gone: new Set() };
     const only = s.kind === 'travel'; // a train ride gets a memory, not a rating
     $('rate-title').textContent = (only ? 'Remember ' : 'Rate ') + s.name;
     $('rate-faces').hidden = only;
-    $('rate-memo').value = s.memo || '';
+    $('rate-memos').textContent = '';
+    memosOf(s).forEach(addMemo);
+    if (!rating.memos.length || more) addMemo('');
     loadPhotos(rating);
     $('rate-any').value = '';
     const used = new Map(); // the ones your trips use most come first
@@ -2023,13 +2032,13 @@
   }
   function saveRate() {
     if (!rating) return;
-    const { picked, gone } = rating, now = liveRating(); rating = null;
+    const { picked, gone } = rating, memo = typedMemos(), now = liveRating(); rating = null;
     gone.forEach((id) => P.remove(id).catch(() => {}));
     if (!now) return;
-    const { trip, s } = now, rate = normRate(picked), memo = $('rate-memo').value.trim().slice(0, MEMO_MAX);
+    const { trip, s } = now, rate = normRate(picked);
     const newRate = asText(rate) !== asText(s.rate || []), newMemo = memo !== (s.memo || '');
     if (!newRate && !newMemo) return;
-    commit(trip, newRate && newMemo ? 'Saved.' : newMemo ? (memo ? 'Memory saved.' : 'Memory removed.') : rate.length ? 'Rating saved.' : 'Rating removed.', () => {
+    commit(trip, newRate && newMemo ? 'Saved.' : newMemo ? (memo ? 'Memories saved.' : 'Memories removed.') : rate.length ? 'Rating saved.' : 'Rating removed.', () => {
       if (rate.length) s.rate = rate; else delete s.rate;
       if (memo) s.memo = memo; else delete s.memo;
     });
@@ -2039,9 +2048,31 @@
     const trip = rating && tripById(rating.trip.id), f = trip && findStop(trip, rating.s.id);
     return f ? { trip, s: f.s } : null;
   }
+  // Each memory has its own box. Removing one greys it out, to undo until the sheet closes; empty boxes are not kept.
+  function addMemo(text) {
+    const r = rating; if (!r || r.memos.length >= MEMOS_MAX && !text) return null;
+    const m = { gone: false }, box = mk('div'), n = r.memos.length + 1;
+    m.el = mk('textarea'); m.el.rows = 2; m.el.maxLength = 1000; m.el.value = text;
+    m.el.placeholder = 'A funny moment, a great dish'; m.el.setAttribute('aria-label', 'Memory ' + n);
+    const b = btn('btn-sm ghost', 'Remove', () => {
+      m.gone = !m.gone; box.classList.toggle('gone', m.gone); m.el.readOnly = m.gone;
+      b.textContent = m.gone ? 'Undo' : 'Remove'; b.setAttribute('aria-label', (m.gone ? 'Undo: keep memory ' : 'Remove memory ') + n);
+    }, 'Remove memory ' + n);
+    b.hidden = !text; // nothing to remove yet
+    m.el.addEventListener('input', () => { b.hidden = !m.el.value.trim() && !m.gone; });
+    box.append(m.el, b); r.memos.push(m); $('rate-memos').append(box);
+    $('rate-memo-add').hidden = r.memos.length >= MEMOS_MAX;
+    return m.el;
+  }
+  // Goes to the empty box if there is one already.
+  function anotherMemo() {
+    const free = rating && rating.memos.find((m) => !m.gone && !m.el.value.trim()), el = free ? free.el : addMemo('');
+    if (el) el.focus();
+  }
+  const typedMemos = () => joinMemos(rating.memos.filter((m) => !m.gone).map((m) => m.el.value));
   // The app left mid-sentence: keep the words, in case the phone closes it.
   function keepMemo() {
-    const now = liveRating(), memo = $('rate-memo').value.trim().slice(0, MEMO_MAX);
+    const now = liveRating(), memo = typedMemos();
     if (!now || memo === (now.s.memo || '')) return;
     if (memo) now.s.memo = memo; else delete now.s.memo;
     save(now.trip);
@@ -2155,14 +2186,14 @@
     const pn = notesEl(s, true); if (pn) box.append(pn);
     if (s.notes) box.append(mk('p', 'tr-notes', s.notes));
     const fc = facesEl(s); if (fc) box.append(fc);
-    if (s.memo) { const p = mk('p', 'memo'); p.append(mk('strong', '', 'Your memory: '), s.memo); box.append(p); }
+    if (s.memo) { const ul = mk('ul', 'memos'); memosOf(s).forEach((t) => ul.append(mk('li', '', t))); box.append(mk('strong', '', memosOf(s).length > 1 ? 'Your memories' : 'Your memory'), ul); }
     const pics = mk('div', 'ph-grid'); box.append(pics);
     P.list(s.id).then((list) => list.forEach((p) => pics.append(photoImg(p, s.name)))).catch(() => {});
     box.append(dirLink(s, 'btn-sm so-go'));
     const grid = mk('div', 'so-grid');
     if (s.status !== 'done') grid.append(btn('btn-sm ghost', 'Visited', done(() => setStatus(trip, s, 'done')), 'Mark as visited'));
     else if (s.kind !== 'travel') grid.append(btn('btn-sm ghost', 'Rate it', done(() => openRate(trip, s))));
-    if (s.status === 'done') grid.append(btn('btn-sm ghost', 'Add a memory', done(() => openRate(trip, s))));
+    if (s.status === 'done') grid.append(btn('btn-sm ghost', 'Add a memory', done(() => openRate(trip, s, true))));
     if (s.status === 'todo') grid.append(btn('btn-sm ghost', 'Skip it', done(() => setStatus(trip, s, 'skipped'))));
     else { const b = btn('btn-sm ghost', s.status === 'done' ? 'Not visited' : 'Bring back', done(() => setStatus(trip, s, 'todo')), 'Put back on the list'); b.dataset.icon = 'undo-2'; grid.append(b); }
     if (s.status === 'skipped' && !s.fixed) grid.append(btn('btn-sm ghost', 'Fit it back in', done(() => openFit(trip, di, s))));
@@ -3099,7 +3130,7 @@
         }
         if (s.where) L.push('  - Address: ' + s.where);
         if (s.rate) L.push('  - Our review: ' + s.rate.join(' '));
-        if (s.memo) L.push('  - What we remember: ' + s.memo.replace(/\s+/g, ' '));
+        memosOf(s).forEach((t) => L.push('  - What we remember: ' + t.replace(/\s+/g, ' ')));
         const n = pics ? (pics.get(s.id) || []).length : 0;
         if (n) L.push('  - ' + plural(n, 'photo') + ' in the photo file, headed "' + photoTitle(trip, di, s) + '"');
       });
@@ -3438,6 +3469,7 @@
     $('sf-spot').addEventListener('change', () => { sf.spot = parseInt($('sf-spot').value, 10); });
     $('sf-kind').addEventListener('change', () => { sf.kindSet = true; if (!sf.stop) fillDurs(KINDS[$('sf-kind').value].dur); if ($('sf-kind').value === 'booking') $('sf-fixed').checked = true; });
     $('dlg-rate').addEventListener('close', saveRate);
+    $('rate-memo-add').addEventListener('click', anotherMemo);
     $('rate-ph-add').addEventListener('click', () => $('rate-ph-file').click());
     $('rate-ph-file').addEventListener('change', () => { const list = [...$('rate-ph-file').files]; $('rate-ph-file').value = ''; addPhotos(list); });
     document.addEventListener('visibilitychange', () => { if (document.hidden && rating) keepMemo(); });
