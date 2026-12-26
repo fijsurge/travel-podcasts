@@ -12,7 +12,6 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<link rel="preload" href="fonts/young-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script>
@@ -790,6 +789,19 @@
     </label>
     </div>
     <button class="primary wide" value="close">Done</button>
+  </form>
+</dialog>
+
+<!-- Where you stay each night (trips.js, openStays) -->
+<dialog id="dlg-stay">
+  <form method="dialog" class="sheet" autocomplete="off">
+    <h2>Where you stay</h2>
+    <p class="fine">Add each town in order. Then set the nights.</p>
+    <div id="stay-list"></div>
+    <p class="fine" id="stay-left" role="status"></p>
+    <button class="ghost wide" id="stay-add" type="button" data-icon="plus">Add the next town</button>
+    <button class="primary wide" id="stay-save" type="button">Save</button>
+    <button class="ghost wide" value="close">Cancel</button>
   </form>
 </dialog>
 

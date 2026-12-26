@@ -27,6 +27,10 @@ The **Trips** tab holds trips: days, each a list of stops (sights, meals, bookin
 time or just "morning/afternoon/evening", a length, a map pin, and a **Booked** mark for times that can't move.
 Each kind has its own colour and icon everywhere; a reserved dinner is a meal marked Booked.
 - **The trip page** has one card for each day. Calendar, slides, checks and backups are under **Calendar, slides and more**.
+- **How far along you are:** once the trip starts, a card at the top of the trip page says where you are ("Galway, night 2 of 3"), shows the
+  places you stay as a path, names the next move, and counts what you have visited so far. Tap **Day 5** to see "Day 5 of 10".
+- **Where you stay:** tap it on the card, or under **Calendar, slides and more**. Pick each town and its nights. An itinerary you bring
+  in fills this in for you. Update the app on both phones first: an older version can drop these towns when it saves a trip.
 - **Day view:** the map, then the next stop: when it is, when to leave, **Directions** and **Visited**. Tap the coloured
   squares or a map pin to look at another stop. The whole day is listed below; tap a stop there for everything else.
   Works offline.

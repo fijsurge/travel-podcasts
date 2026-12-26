@@ -97,6 +97,8 @@
     if (!z || typeof z !== 'string') return '';
     try { new Intl.DateTimeFormat('en', { timeZone: z }); return z; } catch (e) { return ''; }
   }
+  const stayText = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 40).trim() : '');
+  const setStay = (day, v) => { if (stayText(v)) day.stay = stayText(v); else delete day.stay; };
   function normTrip(t) {
     t = t || {};
     const days = Array.isArray(t.days) && t.days.length ? t.days : [{ stops: [] }];
@@ -104,7 +106,7 @@
       id: String(t.id || uid('t')),
       name: String(t.name || 'Untitled trip').slice(0, 60),
       start: /^\d{4}-\d{2}-\d{2}$/.test(t.start || '') ? t.start : todayISO(),
-      days: days.slice(0, 60).map((d) => ({ id: String((d && d.id) || uid('d')), stops: ((d && d.stops) || []).map(normStop) })),
+      days: days.slice(0, 60).map((d) => ({ id: String((d && d.id) || uid('d')), stops: ((d && d.stops) || []).map(normStop), ...(stayText(d && d.stay) ? { stay: stayText(d.stay) } : {}) })), // stay: the town you sleep in that night
       created: num(t.created) || Date.now(),
       updated: num(t.updated) || Date.now(),
       sample: t.sample === 'chicago' ? 'chicago' : undefined,
@@ -326,7 +328,7 @@
   }
   function applyOps(trip, ops) {
     // Trip-wide changes first, so stops can be added to days a suggestion makes.
-    const rank = (op) => (op.type === 'trip' || op.type === 'days' ? 0 : 1);
+    const rank = (op) => (op.type === 'trip' || op.type === 'days' ? 0 : 1); // then everything else, in order
     ops.slice().sort((a, b) => rank(a) - rank(b)).forEach((op) => {
       if (op.type === 'trip') {
         const set = op.set || {};
@@ -343,6 +345,7 @@
         while (trip.days.length < n) trip.days.push({ id: uid('d'), stops: [] });
         return;
       }
+      if (op.type === 'stay') { trip.days.slice(op.day, op.day + op.nights).forEach((d) => setStay(d, op.place)); return; }
       if (op.type === 'add') {
         const day = trip.days[op.toDay]; if (!day) return;
         const st = normStop(Object.assign({}, op.stop, { id: uid('s'), status: 'todo', at: null, rate: null, memo: '' }));
@@ -425,6 +428,10 @@
     out.days = out.days.filter((d) => !(bDays.has(d.id) && !lDays.has(d.id)));
     local.days.forEach((d, i) => { if (!bDays.has(d.id) && !out.days.some((x) => x.id === d.id)) out.days.splice(Math.min(i, out.days.length), 0, { id: d.id, stops: [] }); });
     if (!out.days.length) out.days.push({ id: uid('d'), stops: [] });
+    local.days.forEach((d) => { // where you stay each night: what changed here wins
+      const was = base.days.find((x) => x.id === d.id), to = out.days.find((x) => x.id === d.id);
+      if (to && (d.stay || '') !== ((was && was.stay) || '')) setStay(to, d.stay);
+    });
     const where = (t) => { const m = new Map(); t.days.forEach((d) => d.stops.forEach((x) => m.set(x.id, { s: x, day: d.id }))); return m; };
     const B = where(base), L = where(local);
     const find = (id) => { for (const d of out.days) { const k = d.stops.findIndex((x) => x.id === id); if (k >= 0) return { d, k, s: d.stops[k] }; } return null; };
@@ -768,6 +775,7 @@
     if (!op || typeof op !== 'object') return false;
     if (op.type === 'trip' || op.type === 'days') return true;
     if (op.type === 'add') return !!op.stop && Number.isInteger(op.toDay) && op.toDay >= 0 && op.toDay < 60;
+    if (op.type === 'stay') return Number.isInteger(op.day) && op.day >= 0 && op.day < 60 && Number.isInteger(op.nights) && op.nights > 0 && !!stayText(op.place);
     if (!findStop(trip, op.stopId)) return false;
     if (op.type === 'move' || op.type === 'place') return Number.isInteger(op.toDay) && op.toDay >= 0 && op.toDay < 60;
     if (op.type === 'retime') return /^\d{2}:\d{2}$/.test(op.to || '');
@@ -776,7 +784,7 @@
   function opText(trip, op) {
     if (op.text) return op.text;
     const f = op.stopId && findStop(trip, op.stopId), n = f ? f.s.name : '';
-    return { add: 'Add ' + ((op.stop && op.stop.name) || 'a stop') + ' on day ' + (op.toDay + 1), edit: 'Change ' + n, remove: 'Remove ' + n, retime: 'Move ' + n + ' to ' + op.to, skip: 'Skip ' + n, move: 'Move ' + n + ' to day ' + (op.toDay + 1), place: 'Move ' + n + ' to day ' + (op.toDay + 1), trip: 'Change the trip details', days: op.before ? 'Add ' + op.before + (op.before === 1 ? ' day' : ' days') + ' at the start' + (op.count ? ', making ' + op.count + ' days' : '') : 'Make the trip ' + op.count + ' days' }[op.type] || 'A change';
+    return { add: 'Add ' + ((op.stop && op.stop.name) || 'a stop') + ' on day ' + (op.toDay + 1), edit: 'Change ' + n, remove: 'Remove ' + n, retime: 'Move ' + n + ' to ' + op.to, skip: 'Skip ' + n, move: 'Move ' + n + ' to day ' + (op.toDay + 1), place: 'Move ' + n + ' to day ' + (op.toDay + 1), trip: 'Change the trip details', stay: 'Stay in ' + op.place + ' from day ' + (op.day + 1) + ', ' + plural(op.nights, 'night'), days: op.before ? 'Add ' + op.before + (op.before === 1 ? ' day' : ' days') + ' at the start' + (op.count ? ', making ' + op.count + ' days' : '') : 'Make the trip ' + op.count + ' days' }[op.type] || 'A change';
   }
 
   function openReview(id) {
@@ -820,6 +828,7 @@
       bodyEl.append(mk('p', 'fine', t.name + ' \u00b7 ' + tripDates(t) + ' \u00b7 ' + t.days.length + (t.days.length === 1 ? ' day' : ' days')));
       t.days.forEach((d, di) => {
         bodyEl.append(mk('h3', 'cl-day', dayLabel(dayDate(t, di), { weekday: 'long', day: 'numeric', month: 'long' })));
+        if (d.stay && di < t.days.length - 1) bodyEl.append(mk('p', 'fine', 'Staying in ' + d.stay));
         const ul = mk('ul', 'cl-stops');
         if (!d.stops.length) ul.append(mk('li', 'fine', 'Nothing planned yet.'));
         d.stops.forEach((x) => {
@@ -907,6 +916,11 @@
       $('dlg-claude').close();
       commit(t, 'New plan in place.', () => {
         if (plan.name) t.name = plan.name;
+        // A plan that says nothing about where you stay keeps the towns you chose, on their dates.
+        if (!plan.days.some((d) => d.stay)) {
+          const had = new Map(t.days.map((d, i) => [dayDate(t, i), d.stay]));
+          plan.days.forEach((d, i) => setStay(d, had.get(dayDate(plan, i))));
+        }
         t.start = plan.start; if (plan.tz) t.tz = plan.tz;
         t.days = plan.days;
         if (Array.isArray(s.checks) && s.checks.length) t.checked = Date.now();
@@ -1625,6 +1639,8 @@
     box.append(head);
     const cb = claudeBox(trip); if (cb) box.append(cb);
 
+    const pg = progressCard(trip); if (pg) box.append(pg);
+
     const ol = mk('ol', 'day-cards');
     trip.days.forEach((day, di) => {
       const sch = schedule(day.stops, null), n = day.stops.length;
@@ -1655,6 +1671,171 @@
     box.append(rows);
     if (canCheck() && (trip.checked || checkWaiting(trip))) box.append(mk('p', 'fine check-line', checkWaiting(trip) ? 'Claude is checking that the places are open.' : 'Places checked ' + shortDate(trip.checked) + '.'));
     box.append(syncLine());
+  }
+
+  /* ---------- how far along the trip is ----------
+   * A journey through the places you stay, never a countdown to the end: it counts what you have done and looks ahead
+   * only to the next move. day.stay is the town you sleep in that night, so the last day has none. */
+  const nightsOf = (trip) => trip.days.length - 1;
+  // Nights in a row in the same town: [{ name, from, n }]. A run with no name is not chosen yet.
+  function legsOf(trip) {
+    const out = [];
+    trip.days.slice(0, nightsOf(trip)).forEach((d, i) => {
+      const name = d.stay || '', last = out[out.length - 1];
+      if (last && last.name.toLowerCase() === name.toLowerCase()) last.n++; else out.push({ name, from: i, n: 1 });
+    });
+    return out;
+  }
+  // What the card says, as words (so it can be shown and read aloud). at: the day index now, below 0 before the trip.
+  function progressOf(trip, at) {
+    const legs = legsOf(trip), chosen = legs.some((l) => l.name), over = at >= trip.days.length;
+    const here = at < 0 ? null : legs.find((l) => at >= l.from && at < l.from + l.n) || null;
+    const p = { legs, here, at, over, title: '', next: '', sofar: '', day: at >= 0 && !over ? 'Day ' + (at + 1) : '', missing: !over && legs.some((l) => !l.name) };
+    if (at < 0) p.title = at === -1 ? 'Your trip starts tomorrow' : -at + ' days until your trip';
+    else if (here && here.name) p.title = here.name + ', ' + (here.n === 1 ? 'one night' : 'night ' + (at - here.from + 1) + ' of ' + here.n);
+    else p.title = here || !legs.length ? 'You are on your trip' : 'What a trip!';
+    const to = at < 0 ? legs[0] : legs.find((l) => l.from > at);
+    if (to && to.name) {
+      const away = to.from - at;
+      p.next = at < 0 ? 'First: ' + to.name + ', ' + plural(to.n, 'night')
+        : 'Next move: ' + (away === 1 ? 'tomorrow' : dayLabel(dayDate(trip, to.from), away < 7 ? { weekday: 'long' } : { weekday: 'long', day: 'numeric', month: 'long' })) + ', to ' + to.name;
+    }
+    const done = trip.days.flatMap((d) => d.stops).filter((s) => s.status === 'done');
+    const places = done.filter((s) => s.kind !== 'travel').length, memos = done.reduce((n, s) => n + memosOf(s).length, 0);
+    if (places) p.sofar = (over ? 'You did all this: ' : 'So far: ') + plural(places, 'place') + ' visited' + (memos ? ', ' + memos + (memos === 1 ? ' memory' : ' memories') : '');
+    // Before a trip the card is only worth its space once the towns are chosen; after it, once there is something to look back on.
+    p.show = at < 0 ? chosen : over ? chosen || !!places : true;
+    return p;
+  }
+  function progressWords(p) {
+    const named = p.legs.filter((l) => l.name);
+    return [p.title, p.day, named.length > 1 ? 'You stay in ' + named.map((l) => l.name + ' for ' + plural(l.n, 'night')).join(', then ') : '', p.next, p.sofar].filter(Boolean).map((t) => t + (/!$/.test(t) ? '' : '.')).join(' ');
+  }
+  function progressCard(trip) {
+    const p = progressOf(trip, Math.round((parseISO(todayISO()) - parseISO(trip.start)) / 864e5));
+    if (!p.show) return null;
+    const box = mk('section', 'pg'); box.setAttribute('aria-label', 'How the trip is going');
+    const top = mk('div', 'pg-top'), head = mk('div');
+    head.append(mk('h2', '', p.title));
+    if (p.day) { // "of 10" only when asked for
+      const d = btn('pg-day', p.day, () => { d.lastChild.textContent = d.lastChild.textContent === p.day ? p.day + ' of ' + trip.days.length : p.day; });
+      d.textContent = ''; d.dataset.icon = 'calendar-days'; d.append(mk('span', '', p.day)); head.append(d);
+    }
+    top.append(head, T.speakBtn(() => progressWords(p), 'Read this aloud'));
+    box.append(top);
+    if (p.legs.length > 1 && p.legs.some((l) => l.name)) box.append(pathEl(p));
+    // The part before the colon is the label, in bold.
+    const line = (icon, text, cls) => { const el = mk('p', 'pg-line' + (cls || '')), w = mk('span'), k = text.indexOf(':') + 1; w.append(mk('strong', '', text.slice(0, k)), text.slice(k)); el.append(icon, w); box.append(el); };
+    if (p.next) line(window.TPUI.ico('luggage'), p.next);
+    if (p.missing) box.append(btn('ghost wide', 'Choose where you stay', () => openStays(trip)));
+    if (p.sofar) line(window.TPUI.ico('star'), p.sofar, ' pg-sofar');
+    return box;
+  }
+  function pathEl(p) {
+    const ol = mk('ol', 'pg-path'); ol.setAttribute('aria-label', 'The towns you stay in');
+    p.legs.forEach((l) => {
+      const was = p.at >= l.from + l.n, here = l === p.here;
+      const li = mk('li', was ? 'was' : here ? 'here' : ''), w = mk('span'), b = mk('b');
+      if (was) { const t = window.TPUI.ico('check'); b.append(t); }
+      b.append(l.name || 'Not chosen');
+      w.append(b);
+      if (here) { w.append(mk('small', '', 'You are here')); li.setAttribute('aria-current', 'step'); }
+      w.append(mk('small', 'nights', plural(l.n, 'night') + (was ? ', done' : '')));
+      li.append(mk('i'), w); ol.append(li);
+    });
+    // Side by side when the names fit, otherwise as a list going down.
+    let wide = 0;
+    if (window.ResizeObserver) new ResizeObserver(() => {
+      if (!ol.clientWidth || ol.clientWidth === wide) return;
+      wide = ol.clientWidth;
+      ol.classList.remove('list');
+      ol.classList.toggle('list', ol.scrollWidth > ol.clientWidth + 1);
+    }).observe(ol);
+    else ol.classList.add('list');
+    return ol;
+  }
+
+  /* ---------- where you stay: a town and its nights, in order ---------- */
+  let st = null; // { id, total, legs: [{ name, n, el }] }
+  // Towns in the addresses of these days' stops, the most common first. Streets, postcodes and countries are left out.
+  let countries = null;
+  function townsIn(days) {
+    if (!countries) {
+      countries = new Set(['england', 'scotland', 'wales', 'northern ireland', 'usa', 'uk']);
+      try { const dn = new Intl.DisplayNames(['en'], { type: 'region' }); for (let a = 65; a < 91; a++) for (let b = 65; b < 91; b++) { const c = String.fromCharCode(a, b), n = dn.of(c); if (n !== c) countries.add(n.toLowerCase()); } } catch (e) { /* older phone: countries may show */ }
+    }
+    const seen = new Map();
+    days.forEach((d) => d.stops.forEach((s) => {
+      const parts = s.where.split(',').slice(1).map((x) => x.replace(/\S*\d\S*/g, ' ').replace(/\b[A-Z]{2}\b/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(co\.?|county) .*/i, ''));
+      new Set(parts.filter((x) => x.length > 2 && x.length <= 40 && !countries.has(x.toLowerCase()) && !/\b(street|st|road|rd|avenue|av|ave|lane|ln|drive|dr|square|sq|place|quay|row|terrace|boulevard|blvd|rue|via|rua|calle|station|bridge|park|floor)\b\.?/i.test(x)))
+        .forEach((x) => { const k = x.toLowerCase(), o = seen.get(k) || { x, n: 0 }; o.n++; seen.set(k, o); });
+    }));
+    return [...seen.values()].sort((a, b) => b.n - a.n).map((o) => o.x);
+  }
+  const townChoices = (trip, l, from) => [...new Map(st.legs.filter((x) => x !== l).map((x) => x.name).concat(townsIn(trip.days.slice(from, from + l.n + 1)), townsIn(trip.days)).filter(Boolean).map((x) => [x.toLowerCase(), x]).reverse()).values()].reverse();
+  const stayUsed = () => st.legs.reduce((n, l) => n + l.n, 0);
+  function openStays(trip) {
+    const legs = legsOf(trip);
+    if (legs.length > 1 && !legs[legs.length - 1].name) legs.pop(); // nights still to choose, not a town
+    st = { id: trip.id, total: nightsOf(trip), legs: legs.map((l) => ({ name: l.name, n: l.n })) };
+    $('stay-list').textContent = '';
+    st.legs.forEach(drawStay);
+    tuneStays();
+    $('dlg-stay').showModal();
+  }
+  function drawStay(l) {
+    const box = l.el = mk('div', 'stay'), f = mk('label', 'field', 'Town'), inp = mk('input');
+    inp.type = 'text'; inp.maxLength = 40; inp.value = l.name; inp.placeholder = 'Galway';
+    f.append(inp);
+    l.chips = mk('div', 'stay-chips');
+    inp.addEventListener('input', () => { l.name = stayText(inp.value); tuneStays(); });
+    l.pick = (name) => { inp.value = l.name = name; tuneStays(); };
+    const row = mk('div', 'stay-row');
+    l.label = mk('span'); l.nights = mk('select');
+    const nf = mk('label', 'field'); nf.append(l.label, l.nights);
+    l.nights.addEventListener('change', () => { l.n = +l.nights.value; tuneStays(); });
+    l.del = btn('ghost small', 'Remove', () => { st.legs = st.legs.filter((x) => x !== l); box.remove(); tuneStays(); });
+    row.append(nf, l.del);
+    box.append(f, l.chips, row);
+    $('stay-list').append(box);
+  }
+  // Nights, dates and town suggestions follow every change; the boxes themselves stay put, so typing is never lost.
+  function tuneStays() {
+    const trip = tripById(st.id); if (!trip) return;
+    const left = st.total - stayUsed();
+    let from = 0;
+    st.legs.forEach((l) => {
+      const day = (i) => dayLabel(dayDate(trip, i), { weekday: 'short', day: 'numeric', month: 'short' });
+      l.del.hidden = st.legs.length < 2;
+      l.label.textContent = 'Nights, from ' + day(from);
+      l.nights.textContent = '';
+      for (let n = 1; n <= l.n + Math.max(0, left); n++) { const o = mk('option', '', plural(n, 'night') + ', to ' + dayLabel(dayDate(trip, from + n), { day: 'numeric', month: 'short' })); o.value = n; l.nights.append(o); }
+      l.nights.value = l.n;
+      // Towns to tap: likely ones for an empty box, or the one you probably meant for a word that is a little off.
+      const typed = l.name.toLowerCase(), names = townChoices(trip, l, from);
+      l.chips.textContent = '';
+      (typed ? names.filter((n) => n.toLowerCase() !== typed && typed.length > 2 && wordClose(typed, n.toLowerCase())).slice(0, 2) : names.slice(0, 5))
+        .forEach((n) => l.chips.append(btn('chip-btn', n, () => l.pick(n))));
+      from += l.n;
+    });
+    $('stay-left').textContent = left > 0 ? plural(left, 'night') + ' still to choose.' : '';
+    // With every night used, the next town takes one from the town before it.
+    $('stay-add').hidden = !st.legs.some((l) => l.n > 1) && left <= 0;
+  }
+  function addStay() {
+    let n = st.total - stayUsed();
+    if (n <= 0) { const from = st.legs.filter((l) => l.n > 1).pop(); if (!from) return; from.n--; n = 1; }
+    const l = { name: '', n }; st.legs.push(l);
+    drawStay(l); tuneStays();
+    l.el.scrollIntoView({ block: 'nearest' });
+  }
+  function saveStays() {
+    const trip = tripById(st.id); $('dlg-stay').close();
+    if (!trip) return;
+    const known = new Map(townsIn(trip.days).map((x) => [x.toLowerCase(), x]));
+    const tidy = (n) => known.get(n.toLowerCase()) || (n === n.toLowerCase() ? n.replace(/(^|\s)\p{L}/gu, (c) => c.toUpperCase()) : n); // "galway" is saved as "Galway"
+    const nights = st.legs.flatMap((l) => Array(l.n).fill(tidy(l.name)));
+    commit(trip, 'Where you stay is saved.', () => trip.days.forEach((d, i) => setStay(d, nights[i])));
   }
 
   // Which stops still have no map pin, so they are easy to find and fix.
@@ -1756,7 +1937,7 @@
     const shown = () => day.stops.find((s) => s.id === cur.pick) || todo(day)[0] || null;
     const draw = () => {
       const done = day.stops.filter((s) => s.status === 'done').length;
-      line.textContent = dayLabel(dayDate(trip, di)) + (day.stops.length ? ' · ' + done + ' of ' + day.stops.length + ' visited' : '');
+      line.textContent = dayLabel(dayDate(trip, di)) + (day.stops.length ? ' · ' + done + ' of ' + day.stops.length + ' visited' : '') + (day.stay && di < trip.days.length - 1 ? ' · Staying in ' + day.stay : '');
       // Times for what is still to do: from now when it is today, otherwise as planned.
       const plan = new Map(schedule(todo(day), restFrom(trip, di), lastDone(day)).map((r) => [r.s.id, r]));
       const pick = (s) => { cur.pick = s.id; draw(); const t = panel.querySelector('.strip [aria-pressed="true"]'); if (t) t.focus({ preventScroll: true }); window.scrollTo({ top: 0 }); };
@@ -2329,6 +2510,7 @@
       box.lastChild.disabled = waiting;
     }
     opt('Calendar', trip.cal && trip.cal.on ? 'On for this trip' : 'Put this trip in your calendar', () => openCal(trip));
+    if (nightsOf(trip)) opt('Where you stay', legsOf(trip).filter((l) => l.name).map((l) => l.name).join(', ') || 'Choose the town for each night', () => openStays(trip));
     opt('Slides', 'Before the trip, or what we did', () => openSlides(trip));
     opt('Save a copy', 'A file you can keep or open on another phone', () => exportTrip(trip));
     if (trip.days.some((d) => d.stops.some((x) => !hasLoc(x) && x.kind !== 'travel'))) opt('Find missing map pins', 'Searches for stops without a pin; only clear matches are kept', () => { showToast('Searching\u2026'); locateLater(trip, null, false); });
@@ -3452,6 +3634,8 @@
       if (at) openRate(trip, at.s);
     });
     $('tf-save').addEventListener('click', saveTripForm);
+    $('stay-add').addEventListener('click', addStay);
+    $('stay-save').addEventListener('click', saveStays);
     $('rj-send').addEventListener('click', sendReject);
     ['tf-start', 'tf-days'].forEach((id) => { $(id).addEventListener('input', tfUpdate); $(id).addEventListener('change', tfUpdate); });
     document.querySelectorAll('input[name=tf-move]').forEach((r) => r.addEventListener('change', tfUpdate));
@@ -3512,5 +3696,5 @@
   // Photos whose stop is gone from every trip (and from Recently deleted) are cleared after a while.
   setTimeout(() => P.sweep([...trips, ...binList().map((x) => x.trip)].flatMap((t) => (t.days || []).flatMap((d) => (d.stops || []).map((s) => s.id)))).catch(() => {}), 15000);
 
-  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview } };
+  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn } };
 })();

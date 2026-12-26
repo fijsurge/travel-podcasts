@@ -24,6 +24,8 @@ to a shipped file, so phones pick up the new version.
   In the list each row has one button: Visited, then Rate it (up to today). Any other
   new action on a stop goes in its sheet (`openStopActs`), a new trip job in "Calendar, slides and more", not on the page.
 - Tapping a stop's icon changes its type (`openKind`).
+- **The trip card (`progressCard()`) never counts down to the end.** It counts what you have done, and looks ahead only to the
+  next move. No "days left", "last day" or percentages; "Day 5 of 10" shows only after a tap. Each day's `stay` is the town you sleep in.
 - Reordering and time changes live behind "Edit this day".
 
 ## Accessibility: reading and writing ease (applies to every change)
@@ -46,8 +48,9 @@ must not require much typing. Treat these as requirements, not polish.
 - **All font sizes in `rem`,** so the Reading settings (Settings > Reading, `tp.reading`) scale the whole app.
   No `px` font sizes. Layouts must hold at the largest size (125%) and with wider spacing: let rows wrap, never
   fix heights around text, and check a 360px-wide phone.
-- Fonts come from `--sans` (Atkinson Hyperlegible Next by default; Lexend or the phone's own via settings) and
-  `--serif` for headings. Don't hard-code a font family elsewhere.
+- **Sans serif only, headings too:** serif letters are harder to read here. Every font comes from `--sans` (Atkinson
+  Hyperlegible Next by default; Lexend or the phone's own via settings); headings are the same font in bold. Don't
+  hard-code a font family elsewhere.
 - Background colours come from `--bg`, `--surface`, `--raised` and `--line`, so the background tints work. Don't
   hard-code light backgrounds.
 
