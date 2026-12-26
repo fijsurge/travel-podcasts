@@ -36,7 +36,7 @@
     [/^slides|make slides|storybook/i, 'book-open'], [/open notebooklm/i, 'globe'],
     [/running behind|rework|min late/i, 'alarm-clock'], [/fit it back in|better time/i, 'clock'],
     [/^rate\b/i, 'smile'],
-    [/mark as visited|^visited/i, 'check'], [/put back on the list|bring back|^undo/i, 'undo-2'], [/^skip/i, 'skip-forward'],
+    [/mark as visited|^visited/i, 'check'], [/^change plans/i, 'arrow-left-right'], [/put back on the list|bring back|^undo/i, 'undo-2'], [/^skip/i, 'skip-forward'],
     [/clear all check-offs/i, 'rotate-ccw'], [/missing map pins|search for all of them/i, 'map-pin'],
     [/directions/i, 'navigation'], [/walk, bus or taxi/i, 'bus'], [/start the walk/i, 'footprints'],
     [/show where i am|back to what's playing/i, 'locate-fixed'], [/turn off location/i, 'map-pin-off'], [/remove the location/i, 'map-pin-off'],
@@ -45,7 +45,7 @@
     [/^(delete|clear the queue|remove)/i, 'trash-2'], [/^(edit|rename)/i, 'pencil'],
     [/new trip|new playlist|new episode|add a stop|add an episode|^add\b|^＋/i, 'plus'],
     [/^(play|listen|resume)/i, 'play'], [/^pause/i, 'pause'], [/test this voice/i, 'volume-2'],
-    [/^website/i, 'globe'], [/^book\b/i, 'ticket'], [/look it up|^find|search/i, 'search'],
+    [/^back to today/i, 'sun'], [/^website/i, 'globe'], [/^book\b/i, 'ticket'], [/look it up|^find|search/i, 'search'],
     [/^today/i, 'sun'], [/day view|day by day/i, 'calendar-days'],
     [/^more\b/i, 'ellipsis'], [/details|read all|see all/i, 'list'],
     [/check again|newest version|update now|refresh/i, 'refresh-cw'],
@@ -66,7 +66,7 @@
   const FALLBACK = 'chevron-right';
   const SEL = 'button, a.opt, a.btn-sm, a.map-fab, a.linkish, a.place-link, a.wide-link';
   // Content rows and cards (they open something and show their own words) and controls that already draw an icon.
-  const SKIP = '.tile > button, .cl-card, .trip-open, .tick, .st-main, .row-title, .cont-card, .hit, .mini-open, .trip-ep, .chip-btn, .ch-list button, .t-btn, .leaflet-container *, .tabbar *, [data-icon="none"]';
+  const SKIP = '.tile > button, .day-card, .day-row, .strip-btn, .cl-card, .trip-open, .tick, .st-main, .row-title, .cont-card, .hit, .mini-open, .trip-ep, .chip-btn, .ch-list button, .t-btn, .leaflet-container *, .tabbar *, [data-icon="none"]';
   const wordsOf = (el) => {
     const first = el.classList.contains('opt') ? el.querySelector(':scope > span:not(.ico)') : null;
     return ((first || el).textContent || '').replace(/\s+/g, ' ').trim();

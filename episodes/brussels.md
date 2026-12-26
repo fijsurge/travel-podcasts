@@ -2,6 +2,7 @@
 title: The Story of Brussels
 place: Brussels
 order: 2
+added: 2026-11-09
 blurb: Two hosts, Anna and Ben, walk through the history of Brussels, from a marsh settlement to the capital of Europe.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

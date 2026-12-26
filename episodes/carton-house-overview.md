@@ -4,6 +4,7 @@ place: Carton house, county Kildare, Ireland
 format: overview
 series: Kildare
 order: 2
+added: 2026-12-23
 blurb: A quick briefing on Carton House in County Kildare. The family, the architecture, a house made of shells, and the legends.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

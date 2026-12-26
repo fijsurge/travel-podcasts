@@ -4,6 +4,7 @@ place: Antwerp
 format: overview
 series: Antwerp
 order: 1
+added: 2026-11-09
 blurb: A quick briefing for your Antwerp day. What the city is, why it was so rich, Rubens and the port, and what to look out for tomorrow.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george

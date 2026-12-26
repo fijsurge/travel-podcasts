@@ -4,6 +4,7 @@ place: Brussels
 format: overview
 series: Brussels
 order: 3
+added: 2026-11-09
 blurb: A quick briefing for your day in Brussels. What the city is, what to see, and the stories that make it make sense.
 speakers: Anna, Ben
 voices: Anna=af_heart, Ben=bm_george
