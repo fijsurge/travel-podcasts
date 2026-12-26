@@ -143,7 +143,7 @@ Write a one-line `summary`, such as "Storybook ready: 9 days, a Vibe Meter for e
 ### A trip
 ```json
 { "name": "Lisbon at New Year", "start": "2026-12-28", "tz": "Europe/Lisbon",
-  "days": [ { "stops": [ { "name": "Belém Tower", "kind": "sight", "time": "", "part": "morning", "dur": 60,
+  "days": [ { "stay": "Lisbon", "stops": [ { "name": "Belém Tower", "kind": "sight", "time": "", "part": "morning", "dur": 60,
       "fixed": false, "lat": 38.6916, "lon": -9.2160, "where": "Av. Brasília, Lisbon", "notes": "Tickets at the door",
       "url": "https://www.museus.gov.pt/...", "book": "recommended",
       "go": { "mode": "transit", "min": 30, "how": "Tram 15E from Praça da Figueira" },
@@ -151,6 +151,8 @@ Write a one-line `summary`, such as "Storybook ready: 9 days, a Vibe Meter for e
 ```
 - `tz` is the IANA time zone of the place (for calendars); give it when you know where the trip is.
 - Every day of the trip is listed in order. A day with nothing planned has an empty `stops` list.
+- `stay` on a day: the **town** the family sleeps in that night, such as `"Galway"`, when the itinerary says. Spell it the
+  same way every night, never give the hotel's name, and leave it off the day they go home. Private: never put it in an episode.
 - `kind`: `sight` (also museums, walks, shops), `meal` (a reserved one too, with `fixed: true`), `drinks` (a bar or
   pub, no meal), `booking` (a show, tour or ticket with a set time), or
   `travel` (flight, train, transfer).
@@ -251,6 +253,7 @@ Each op has `text` (what changes, for example "Add Pastéis de Belém after Bel�
   `{"type":"days","before":2,"count":15}`.
   - Trip-wide ops are applied first. So in the same suggestion, every `toDay` counts from the **new** first day.
     The app keeps a `before` op ticked, so the other ops always land on the right day.
+- `{"type":"stay","day":3,"nights":3,"place":"Galway"}`: where the family sleeps, from that day index, for that many nights.
 - A `move` keeps the stop's time. Add `"time":"HH:MM"` to set a new one; no separate `retime` is needed.
 
 Keep each op small and separate, so the family can tick the ones they want. More than about 25 ops: send a new plan
