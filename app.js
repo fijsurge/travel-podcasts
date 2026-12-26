@@ -1323,6 +1323,7 @@
     if (!f) return;
     const top = mk('section', 'shelf home-trip', ''), acts = mk('div', 'home-trip-acts', '');
     top.append(mk('h2', '', f.name), mk('p', 'sub', (f.today ? '' : 'Your next trip: ') + f.when));
+    if (f.where) top.append(mk('p', 'home-where', f.where));
     const go = (cls, words, hash, icon) => {
       const b = mk('button', cls, words); b.type = 'button'; b.dataset.icon = icon;
       b.addEventListener('click', () => { location.hash = hash; });

@@ -1099,7 +1099,7 @@
     const now = tripsNow(), t = now.find((x) => dayEpisodes(x, todayIndex(x)).length) || now[0] || tripNext();
     if (!t) return null;
     const di = todayIndex(t), hash = '#/trip/' + encodeURIComponent(t.id);
-    const f = { name: t.name, when: di >= 0 ? longDay(t, di) : tripDates(t), hash, today: di >= 0 ? dayHash(t, di) : '' };
+    const f = { name: t.name, when: di >= 0 ? longDay(t, di) : tripDates(t), hash, today: di >= 0 ? dayHash(t, di) : '', where: di >= 0 ? whereWords(t, di) : '' };
     f.eps = di >= 0 ? dayEpisodes(t, di) : [];
     f.title = 'Podcasts for today';
     if (!f.eps.length) {
@@ -1698,11 +1698,12 @@
    * A journey through the places you stay, never a countdown to the end: it counts what you have done and looks ahead
    * only to the next move. day.stay is the town you sleep in that night, so the last day has none. */
   const nightsOf = (trip) => trip.days.length - 1;
+  const guessed = (trip) => !trip.days.slice(0, nightsOf(trip)).some((d) => d.stay); // no town chosen yet: worked out from the plan
   // Nights in a row in the same town: [{ name, from, n }]. A run with no name is not chosen yet.
   function legsOf(trip) {
-    const out = [];
+    const out = [], guess = guessed(trip) ? guessStays(trip) : [];
     trip.days.slice(0, nightsOf(trip)).forEach((d, i) => {
-      const name = d.stay || '', last = out[out.length - 1];
+      const name = d.stay || guess[i] || '', last = out[out.length - 1];
       if (last && last.name.toLowerCase() === name.toLowerCase()) last.n++; else out.push({ name, from: i, n: 1 });
     });
     return out;
@@ -1713,6 +1714,14 @@
     if (nightsOf(trip)) out.push({ day: nightsOf(trip), name: 'home', n: 0, home: true });
     return out;
   }
+  const nightWords = (l, di) => l.name + ', ' + (l.n === 1 ? 'one night' : 'night ' + (di - l.from + 1) + ' of ' + l.n);
+  const atNow = (trip) => Math.round((parseISO(todayISO()) - parseISO(trip.start)) / 864e5);
+  // One line for the day page and Home: where you are, or tomorrow's move.
+  function whereWords(trip, di) {
+    if (di === atNow(trip)) { const p = progressOf(trip, di); return p.move && !p.move.home || p.here && p.here.name ? p.title : ''; }
+    const l = legsOf(trip).find((x) => di >= x.from && di < x.from + x.n);
+    return l && l.name ? nightWords(l, di) : '';
+  }
   const moveWords = (m) => (m.home ? 'Get ready to go home' : 'Get ready to move');
   // What the card says, as words (so it can be shown and read aloud). at: the day index now, below 0 before the trip.
   function progressOf(trip, at) {
@@ -1720,7 +1729,7 @@
     const here = at < 0 ? null : legs.find((l) => at >= l.from && at < l.from + l.n) || null;
     const p = { legs, here, at, over, title: '', next: '', sofar: '', day: at >= 0 && !over ? 'Day ' + (at + 1) : '', missing: !over && legs.some((l) => !l.name) };
     if (at < 0) p.title = at === -1 ? 'Your trip starts tomorrow' : -at + ' days until your trip';
-    else if (here && here.name) p.title = here.name + ', ' + (here.n === 1 ? 'one night' : 'night ' + (at - here.from + 1) + ' of ' + here.n);
+    else if (here && here.name) p.title = nightWords(here, at);
     else p.title = here || !legs.length ? 'You are on your trip' : 'What a trip!';
     const to = at < 0 ? legs[0] : legs.find((l) => l.from > at);
     if (to && to.name) {
@@ -1754,7 +1763,7 @@
     w.append(mk('strong', '', text.slice(0, k)), text.slice(k)); el.append(icon, w); return el;
   }
   function progressCard(trip) {
-    const p = progressOf(trip, Math.round((parseISO(todayISO()) - parseISO(trip.start)) / 864e5));
+    const p = progressOf(trip, atNow(trip));
     if (!p.show) return null;
     const box = mk('section', 'pg' + (p.move ? ' move' : '')); box.setAttribute('aria-label', 'How the trip is going');
     const top = mk('div', 'pg-top'), head = mk('div');
@@ -1770,6 +1779,9 @@
     if (p.next) box.append(labelLine(window.TPUI.ico('luggage'), p.next));
     if (p.move) box.append(btn('primary wide', moveWords(p.move), () => openPack(trip, p.move)));
     if (p.missing) box.append(btn('ghost wide', 'Choose where you stay', () => openStays(trip)));
+    else if (!p.over && p.legs.length && guessed(trip)) { // until you save the towns yourself
+      box.append(mk('p', 'fine', 'These towns come from your plan.'), btn('ghost wide', 'Check where you stay', () => openStays(trip)));
+    }
     if (p.sofar) box.append(labelLine(window.TPUI.ico('star'), p.sofar, ' pg-sofar'));
     return box;
   }
@@ -1941,12 +1953,26 @@
       try { const dn = new Intl.DisplayNames(['en'], { type: 'region' }); for (let a = 65; a < 91; a++) for (let b = 65; b < 91; b++) { const c = String.fromCharCode(a, b), n = dn.of(c); if (n !== c) countries.add(n.toLowerCase()); } } catch (e) { /* older phone: countries may show */ }
     }
     const seen = new Map();
-    days.forEach((d) => d.stops.forEach((s) => {
-      const parts = s.where.split(',').slice(1).map((x) => x.replace(/\S*\d\S*/g, ' ').replace(/\b[A-Z]{2}\b/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(co\.?|county) .*/i, ''));
-      new Set(parts.filter((x) => x.length > 2 && x.length <= 40 && !countries.has(x.toLowerCase()) && !/\b(street|st|road|rd|avenue|av|ave|lane|ln|drive|dr|square|sq|place|quay|row|terrace|boulevard|blvd|rue|via|rua|calle|station|bridge|park|floor)\b\.?/i.test(x)))
-        .forEach((x) => { const k = x.toLowerCase(), o = seen.get(k) || { x, n: 0 }; o.n++; seen.set(k, o); });
-    }));
+    days.forEach((d) => d.stops.forEach((s) => townsOf(s).forEach((x) => { const k = x.toLowerCase(), o = seen.get(k) || { x, n: 0 }; o.n++; seen.set(k, o); })));
     return [...seen.values()].sort((a, b) => b.n - a.n).map((o) => o.x);
+  }
+  // The names in one address that could be its town. Map search gives districts too: "Maynooth ED", "The Municipal District of Clane — Maynooth".
+  const REGIONS = /^(leinster|munster|ulster|connacht|connaught|alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|west virginia|wisconsin|wyoming)$/i;
+  const STREET = /\b(street|st|road|rd|avenue|av|ave|lane|ln|drive|dr|square|sq|place|quay|row|terrace|boulevard|blvd|rue|via|rua|calle|station|bridge|park|floor|district|ward)\b\.?/i;
+  function townsOf(s) {
+    const parts = s.where.split(',').slice(1).map((x) => x.replace(/^.*District of .* \u2014 /i, '').replace(/ Electoral Division$/i, '').replace(/\S*\d\S*/g, ' ').replace(/\b[A-Z]{2}\b/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(co\.?|county) .*/i, ''));
+    return [...new Set(parts.filter((x) => x.length > 2 && x.length <= 40 && !countries.has(x.toLowerCase()) && !REGIONS.test(x) && !STREET.test(x)))];
+  }
+  // While no town has been chosen, where you seem to sleep each night: the town of the day's last stop with an address.
+  // A single night away with the same town on both sides is an evening out, so it counts as that town.
+  function guessStays(trip) {
+    const common = townsIn(trip.days), rank = new Map(common.map((x, i) => [x.toLowerCase(), i]));
+    const town = (s) => townsOf(s).sort((a, b) => rank.get(a.toLowerCase()) - rank.get(b.toLowerCase()))[0] || '';
+    const out = trip.days.slice(0, nightsOf(trip)).map((d) => d.stops.filter((s) => s.status !== 'skipped').map(town).filter(Boolean).pop() || '');
+    for (let i = 1; i < out.length; i++) if (!out[i]) out[i] = out[i - 1];
+    for (let i = out.length - 2; i >= 0; i--) if (!out[i]) out[i] = out[i + 1];
+    for (let i = 1; i < out.length - 1; i++) if (out[i - 1] === out[i + 1]) out[i] = out[i - 1];
+    return out.map((x) => (x ? common[rank.get(x.toLowerCase())] : ''));
   }
   const townChoices = (trip, l, from) => [...new Map(st.legs.filter((x) => x !== l).map((x) => x.name).concat(townsIn(trip.days.slice(from, from + l.n + 1)), townsIn(trip.days)).filter(Boolean).map((x) => [x.toLowerCase(), x]).reverse()).values()].reverse();
   const stayUsed = () => st.legs.reduce((n, l) => n + l.n, 0);
@@ -2108,12 +2134,14 @@
     const mapBox = mk('div', 'day-map'); mapBox.setAttribute('role', 'application'); mapBox.setAttribute('aria-label', 'Map of the day');
     const panel = mk('section', 'day-panel'); panel.setAttribute('aria-label', 'The stop shown');
     const rest = mk('div', 'day-rest');
+    const at = whereWords(trip, di);
+    if (at) { const b = btn('ghost small day-where', at, () => { location.hash = '#/trip/' + encodeURIComponent(trip.id); }, at + '. See the whole trip'); b.dataset.icon = 'route'; top.append(b); }
     top.append(lineRow, mapBox, panel);
     box.append(top, rest);
     const shown = () => day.stops.find((s) => s.id === cur.pick) || todo(day)[0] || null;
     const draw = () => {
       const done = day.stops.filter((s) => s.status === 'done').length;
-      line.textContent = dayLabel(dayDate(trip, di)) + (day.stops.length ? ' · ' + done + ' of ' + day.stops.length + ' visited' : '') + (day.stay && di < trip.days.length - 1 ? ' · Staying in ' + day.stay : '');
+      line.textContent = dayLabel(dayDate(trip, di)) + (day.stops.length ? ' · ' + done + ' of ' + day.stops.length + ' visited' : '');
       // Times for what is still to do: from now when it is today, otherwise as planned.
       const plan = new Map(schedule(todo(day), restFrom(trip, di), lastDone(day)).map((r) => [r.s.id, r]));
       const pick = (s) => { cur.pick = s.id; draw(); const t = panel.querySelector('.strip [aria-pressed="true"]'); if (t) t.focus({ preventScroll: true }); window.scrollTo({ top: 0 }); };
@@ -2686,7 +2714,7 @@
       box.lastChild.disabled = waiting;
     }
     opt('Calendar', trip.cal && trip.cal.on ? 'On for this trip' : 'Put this trip in your calendar', () => openCal(trip));
-    const mv = progressOf(trip, Math.round((parseISO(todayISO()) - parseISO(trip.start)) / 864e5)).move || movesOf(trip).find((m) => dayDate(trip, m.day) > todayISO());
+    const mv = progressOf(trip, atNow(trip)).move || movesOf(trip).find((m) => dayDate(trip, m.day) > todayISO());
     if (mv) opt(moveWords(mv), (mv.home ? '' : 'To ' + mv.name + ', ') + dayLabel(dayDate(trip, mv.day), { weekday: 'long', day: 'numeric', month: 'long' }), () => openPack(trip, mv));
     if (nightsOf(trip)) opt('Where you stay', legsOf(trip).filter((l) => l.name).map((l) => l.name).join(', ') || 'Choose the town for each night', () => openStays(trip));
     opt('Slides', 'Before the trip, or what we did', () => openSlides(trip));
@@ -3880,5 +3908,5 @@
   // Photos whose stop is gone from every trip (and from Recently deleted) are cleared after a while.
   setTimeout(() => P.sweep([...trips, ...binList().map((x) => x.trip)].flatMap((t) => (t.days || []).flatMap((d) => (d.stops || []).map((s) => s.id)))).catch(() => {}), 15000);
 
-  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan, wearFor } };
+  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan, wearFor, guessStays } };
 })();
