@@ -27,6 +27,7 @@
   const ICON_RULES = [
     [/^(✕|×|x)$/i, 'x'], [/^clear the search/i, 'x'], [/^↑$/, 'arrow-up'], [/^↓$/, 'arrow-down'], [/^(⋯|…|\.\.\.)$/, 'ellipsis'],
     [/read (it |this |the day )?aloud|stop reading/i, 'volume-2'], [/^(speak|stop listening)/i, 'mic'],
+    [/saved stop|another trip/i, 'bookmark'],
     [/calendar file|apple calendar|google calendar|add to calendar/i, 'calendar-plus'],
     [/subscribe/i, 'calendar-sync'], [/stop the calendar/i, 'calendar-x'], [/^calendar/i, 'calendar'],
     [/new link/i, 'link'], [/^copy|copied/i, 'copy'],
@@ -38,7 +39,7 @@
     [/^get ready to|what to pack|packing list/i, 'luggage'],
     [/where you (stay|are staying)/i, 'bed-double'],
     [/^rate\b/i, 'smile'],
-    [/mark as visited|^visited/i, 'check'], [/^change plans/i, 'arrow-left-right'], [/put back on the list|bring back|^undo/i, 'undo-2'], [/^skip/i, 'skip-forward'],
+    [/mark as visited|^visited/i, 'check'], [/^change plans/i, 'arrow-left-right'], [/put back on the list|bring back|^undo/i, 'undo-2'], [/^skip/i, 'redo-dot'],
     [/clear all check-offs/i, 'rotate-ccw'], [/missing map pins|search for all of them/i, 'map-pin'],
     [/directions/i, 'navigation'], [/walk, bus or taxi/i, 'bus'], [/start the walk/i, 'footprints'],
     [/show where i am|back to what's playing/i, 'locate-fixed'], [/turn off location/i, 'map-pin-off'], [/remove the location/i, 'map-pin-off'],

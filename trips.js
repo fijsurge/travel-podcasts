@@ -82,6 +82,7 @@
       go: normGo(s.go),
       check: normCheck(s.check),
       ...(s.cal === 'in' || s.cal === 'out' ? { cal: s.cal } : {}), // in or out of the trip calendar, whatever its rule says
+      ...(s.keep === true ? { keep: true } : {}), // saved for another trip (openSaved)
       ...(rate.length ? { rate } : {}),
       ...(memo ? { memo } : {}),
       ...(num(s.off) != null ? { off: s.off } : {}), // minutes the phone's clock was ahead of UTC when it was ticked, so `at` reads right back home
@@ -302,36 +303,62 @@
     return { ops, warnings };
   }
 
-  // A missed stop: find the place, today from `from` onwards or on a later day, that adds the least walking,
-  // makes no fixed stop late and ends the day by DAY_END. Returns null when nothing fits.
-  function fitIn(trip, s, di, from) {
-    for (let d = di; d < trip.days.length; d++) {
-      const base = todo(trip.days[d]).filter((x) => x.id !== s.id);
-      const start = d === di ? from : null, here = d === di ? lastDone(trip.days[d]) : null;
-      const loose = Object.assign({}, s, { time: '', part: '', fixed: false, status: 'todo' });
+  // Would you be near stop s at place i in day d? Looks at the stops around that place, up to a train or flight, then at
+  // the days next to it. So a stop is never put in another town, before you arrive, or after the flight home.
+  const TOWN_M = 30000;
+  function nearAt(trip, s, d, i, list) {
+    const ride = (x) => x.kind === 'travel', plan = (n) => trip.days[n].stops.filter((x) => x.status !== 'skipped' && x.id !== s.id);
+    const verdict = (l) => { const pins = l.filter(hasLoc); return !l.length ? null : !hasLoc(s) || !pins.length || pins.some((x) => metres(x, s) <= TOWN_M); };
+    const before = list.slice(0, i), after = list.slice(i), rides = [before.some(ride), after.some(ride)];
+    const back = (l) => l.slice(l.map(ride).lastIndexOf(true) + 1), ahead = (l) => (l.some(ride) ? l.slice(0, l.findIndex(ride)) : l);
+    const here = verdict(back(before).concat(ahead(after)));
+    if (here != null) return here;
+    const look = (step, part) => {
+      for (let n = d + step; n >= 0 && n < trip.days.length; n += step) { const l = plan(n), v = verdict(part(l)); if (v != null) return v; if (l.some(ride)) return null; }
+      return null;
+    };
+    const sides = [rides[0] ? null : look(-1, back), rides[1] ? null : look(1, ahead)];
+    return sides.includes(true) || (sides.every((v) => v == null) && !rides[0] && !rides[1]);
+  }
+  // A missed stop: the best place for it on each day still to come (today from now on). The best place adds the least
+  // walking, makes no fixed stop late and ends the day by DAY_END. Days with no room are left out.
+  // Returns [{ d, start, where, detour, cost, ops, warnings }] in day order.
+  function fitDays(trip, s) {
+    const out = [], want = wantOf(s), eats = (s.kind === 'meal' || s.kind === 'drinks') && want != null; // a meal keeps to its usual hour
+    for (let d = 0; d < trip.days.length; d++) {
+      const date = dayDate(trip, d); if (date < todayISO()) continue;
+      const day = trip.days[d], base = todo(day).filter((x) => x.id !== s.id), here = lastDone(day);
+      const done = day.stops.filter((x) => x.status === 'done');
+      let from = restFrom(trip, d);
+      if (from == null && date === todayISO()) from = Math.max(nowMin(), Math.min(DAY_START, base.length && wantOf(base[0]) != null ? wantOf(base[0]) : DAY_START));
+      const loose = Object.assign({}, s, { time: eats ? hhmm(want) : '', part: '', fixed: false, status: 'todo' });
       let best = null;
       for (let i = 0; i <= base.length; i++) {
-        const trial = base.slice(0, i).concat([loose], base.slice(i));
-        const sch = schedule(trial, start, here);
-        if (sch.some((x) => x.late > 0) || (sch.length && sch[sch.length - 1].end > DAY_END)) continue;
+        const sch = schedule(base.slice(0, i).concat([loose], base.slice(i)), from, here), at = sch[i];
+        if (sch.some((x) => x.late > 0) || sch[sch.length - 1].end > DAY_END) continue;
+        if (eats && at.start - want > MEAL_DRIFT) continue;
+        if (!nearAt(trip, s, d, done.length + i, done.concat(base))) continue;
         const prev = base[i - 1] || here, next = base[i];
-        const detour = travelMin(prev, loose) + travelMin(loose, next) - (prev && next ? travelMin(prev, next) : 0);
-        const pushed = sch.reduce((a, x) => a + (x.s.time && !x.s.fixed ? Math.max(0, x.start - hm(x.s.time)) : 0), 0);
-        const cost = detour + pushed / 2;
-        if (!best || cost < best.cost) best = { i, cost, sch, prev, next };
+        const detour = Math.max(0, travelMin(prev, loose) + travelMin(loose, next) - (prev && next ? travelMin(prev, next) : 0));
+        const pushed = sch.reduce((a, x) => a + (x.s !== loose && x.s.time && !x.s.fixed ? Math.max(0, x.start - hm(x.s.time)) : 0), 0);
+        const dark = s.kind === 'sight' && !(want >= PART_START.evening) ? Math.max(0, at.end - PART_START.evening) : 0; // most sights close by evening
+        const cost = detour + pushed / 2 + dark;
+        if (!best || cost < best.cost) best = { cost, detour, sch, at, prev, next };
       }
       if (!best) continue;
-      const at = best.sch[best.i];
-      const where = best.prev && best.next ? 'between ' + best.prev.name + ' and ' + best.next.name : best.prev ? 'after ' + best.prev.name : best.next ? 'before ' + best.next.name : '';
-      const when = d === di ? 'today' : dayLabel(dayDate(trip, d));
-      const ops = [{ type: 'place', stopId: s.id, toDay: d, beforeId: best.next ? best.next.id : null, text: 'Fit ' + s.name + ' in ' + when + ' at about ' + clock(at.start) + (where ? ', ' + where : ''), why: best.cost <= 0 ? 'It adds no extra walking.' : 'It adds about ' + Math.round(best.cost) + ' min.' }];
+      const { cost, detour, at, prev, next } = best;
+      const where = prev && next ? 'between ' + prev.name + ' and ' + next.name : prev ? 'after ' + prev.name : next ? 'before ' + next.name : '';
+      const op = { type: 'place', stopId: s.id, toDay: d, beforeId: next ? next.id : null, text: 'Fit ' + s.name + ' in ' + (date === todayISO() ? 'today' : dayLabel(date)) + ' at about ' + clock(at.start) + (where ? ', ' + where : ''), why: detourWords(detour) + '.' };
+      if (eats) op.time = hhmm(at.start);
+      const ops = [op];
       best.sch.forEach((x) => {
-        if (x.s.id !== s.id && x.s.time && !x.s.fixed && x.start !== hm(x.s.time)) ops.push({ type: 'retime', stopId: x.s.id, to: hhmm(x.start), text: x.s.name + ': ' + clock(hm(x.s.time)) + ' → ' + clock(x.start), why: 'Makes room for ' + s.name + '.' });
+        if (x.s !== loose && x.s.time && !x.s.fixed && x.start !== hm(x.s.time)) ops.push({ type: 'retime', stopId: x.s.id, to: hhmm(x.start), text: x.s.name + ': ' + clock(hm(x.s.time)) + ' → ' + clock(x.start), why: 'Makes room for ' + s.name + '.' });
       });
-      return { ops, warnings: [] };
+      out.push({ d, start: at.start, where, detour, cost, ops, warnings: [] });
     }
-    return null;
+    return out;
   }
+  const detourWords = (m) => (m ? 'About ' + durText(m) + ' more travel' : 'No extra travel');
 
   function findStop(trip, id) {
     for (let d = 0; d < trip.days.length; d++) {
@@ -1252,6 +1279,8 @@
     box.append(ul);
     box.append(btn('primary wide', '＋ New trip', () => openTripForm(null)));
     if (canAsk()) box.append(btn('ghost wide', 'Bring in an itinerary', () => openAsk('new', null)));
+    const kept = savedStops().length;
+    if (kept) box.append(btn('ghost wide', 'Saved stops (' + kept + ')', () => openSaved(null)));
     const imp = btn('ghost wide', 'Open a trip file', () => $('trip-file').click());
     box.append(imp);
     const binN = binList().length;
@@ -1509,10 +1538,10 @@
       day.stops.map((s, k) => stopWords(trip, s, at.has(s.id) ? at.get(s.id) : null, k ? day.stops[k - 1] : null)).join(' ');
   }
 
-  // The square that shows a stop's kind at a glance: its colour and icon, or a tick once visited.
+  // The square that shows a stop's kind at a glance: its colour and icon, a tick once visited, or its icon in a dashed edge if skipped.
   function tileEl(s, cls) {
     const t = mk('span', 'k-tile k-' + lookOf(s) + ' ' + s.status + (cls ? ' ' + cls : ''));
-    t.append(window.TPUI.ico(s.status === 'done' ? 'check' : s.status === 'skipped' ? 'skip-forward' : KINDS[lookOf(s)].icon));
+    t.append(window.TPUI.ico(s.status === 'done' ? 'check' : KINDS[lookOf(s)].icon));
     return t;
   }
   // Tapping a stop's icon changes its type: in the stop's sheet, in the day's list, and on the stop shown on the day page.
@@ -2348,7 +2377,7 @@
     const isToday = dayDate(trip, di) === todayISO();
     if (next) {
       opt('alarm-clock', 'We are running late', isToday ? 'Move the rest of today' : 'Move the rest of the day', () => openRework(trip, di));
-      opt('skip-forward', 'Skip the next stop', next.name, () => setStatus(trip, next, 'skipped'));
+      opt('redo-dot', 'Skip the next stop', next.name, () => setStatus(trip, next, 'skipped'));
     }
     if (left.slice(1).some((s) => !s.fixed)) opt('arrow-left-right', 'Swap the order', 'Pick what to do next', () => openSwap(trip, di));
     opt('plus', 'Add a stop', 'Say it, or find it on the map', () => openStopForm(trip, di, null));
@@ -2576,9 +2605,31 @@
     const run = () => reworkDay(trip, di, hm($('sg-from').value || hhmm(nowMin())));
     showSuggestions(trip, 'Rework the rest of the day', 'New times from the time below. Bookings stay put. Untick what to keep.', run(), run);
   }
+  // The days with room for a stop, to choose from: the easiest few first, the rest behind "More days".
+  const FIT_FIRST = 4;
   function openFit(trip, di, s) {
-    const r = fitIn(trip, s, di, restFrom(trip, di));
-    showSuggestions(trip, 'Fit ' + s.name + ' back in', r ? 'The spot that adds the least walking and keeps every fixed booking.' : '', r || { ops: [], warnings: ['There is no room for it today' + (di + 1 < trip.days.length ? ' or later in the trip' : '') + ' without missing a fixed booking. You could shorten another stop, or move it by hand.'] }, null);
+    const all = fitDays(trip, s), title = s.status === 'skipped' ? 'Fit ' + s.name + ' back in' : 'A better time for ' + s.name;
+    $('sact-title').textContent = title;
+    const box = $('sact-opts'); box.textContent = '';
+    if (!all.length) {
+      box.append(mk('p', '', 'No day has room for it.'), mk('p', 'fine', 'Make another stop shorter, or choose a day yourself.'), btn('primary wide', 'Edit details', () => { $('dlg-sact').close(); openStopForm(trip, di, s); }));
+      showSact(); return;
+    }
+    const easy = all.slice().sort((a, b) => a.cost - b.cost), first = easy.slice(0, FIT_FIRST);
+    const draw = (list) => list.forEach((r) => {
+      const b = mk('button', 'opt big'), moved = r.ops.length - 1; b.type = 'button'; b.dataset.icon = dayDate(trip, r.d) === todayISO() ? 'sun' : 'calendar-days';
+      b.append(mk('span', '', nearDay(trip, r.d) + ', about ' + clock(r.start)));
+      if (r === easy[0] && all.length > 1) b.append(mk('strong', '', 'Best fit'));
+      if (r.where) b.append(mk('small', '', r.where[0].toUpperCase() + r.where.slice(1)));
+      b.append(mk('small', '', detourWords(r.detour) + (moved ? ' · Moves ' + plural(moved, 'other stop') : '')));
+      b.addEventListener('click', () => { $('dlg-sact').close(); showSuggestions(trip, title, 'Tap Apply to make the change.', r, null); });
+      box.insertBefore(b, more);
+    });
+    const more = mk('div', 'fit-more');
+    box.append(mk('p', 'fine', 'Pick a day. Check it is open then.'), more);
+    draw(all.filter((r) => first.includes(r)));
+    if (all.length > first.length) more.append(btn('ghost wide', 'More days', () => { [...box.querySelectorAll('.opt')].forEach((x) => x.remove()); draw(all); more.textContent = ''; box.querySelector('.opt').focus(); }));
+    showSact();
   }
 
   /* ---------- stop options on the day ---------- */
@@ -2626,9 +2677,10 @@
       });
     });
     opt(box, 'pencil', 'Edit details', 'Notes, place, length', () => openStopForm(trip, di, s));
+    if (s.kind !== 'travel') opt(box, 'bookmark', s.keep ? 'Saved for another trip' : 'Save for another trip', s.keep ? 'Tap to take it off your saved stops' : 'Find it later in the Trips tab', () => setKeep(trip, s, !s.keep));
     const extra = mk('div', 'so-extra'); extra.hidden = true;
     if (prev) opt(extra, legIcon(s), 'How to get there', 'Walk, bus, taxi, car or bike', () => openLeg(trip, prev, s));
-    if (s.status === 'todo' && !s.fixed) opt(extra, 'clock', 'Find a better time for it', 'Today or later in the trip', () => openFit(trip, di, s));
+    if (s.status === 'todo' && !s.fixed) opt(extra, 'clock', 'Find a better time for it', 'See which days have room', () => openFit(trip, di, s));
     if (day.stops.length > 1) opt(extra, 'list-ordered', 'Move it', 'Choose where it goes in the day', () => openMove(trip, di, s));
     opt(extra, 'calendar-plus', 'Add to calendar', calStopSub(trip, s), () => openStopCal(trip, s));
     if (s.status !== 'done' && (s.rate || s.memo)) opt(extra, 'smile', 'Rate it', s.rate ? 'Rated: ' + s.rate.join(' ') : 'Has a memory', () => openRate(trip, s));
@@ -2636,6 +2688,61 @@
     box.append(m, extra);
     showSact();
   }
+
+  /* ---------- saved stops: places to keep for another trip, visited or not ----------
+   * A saved stop stays in its own trip with keep: true, so it syncs like the rest of the trip. Adding it to another
+   * trip makes a fresh copy: the place and its notes, without the old time, booking, rating or memories. */
+  const savedStops = (not) => trips.slice().sort((a, b) => b.start.localeCompare(a.start)).filter((t) => t !== not)
+    .flatMap((t) => t.days.flatMap((d) => d.stops.filter((s) => s.keep).map((s) => ({ trip: t, s }))));
+  const tripOver = (t) => dayDate(t, t.days.length - 1) < todayISO();
+  function setKeep(trip, s, on) {
+    commit(trip, s.name + (on ? ' is saved for another trip.' : ' is off your saved stops.'), () => { const f = findStop(trip, s.id); if (!f) return; if (on) f.s.keep = true; else delete f.s.keep; });
+  }
+  function optRow(box, icon, text, sub, fn) {
+    const b = mk('button', 'opt'); b.type = 'button'; b.dataset.icon = icon;
+    b.append(mk('span', '', text)); if (sub) b.append(mk('small', '', sub));
+    b.addEventListener('click', fn); box.append(b);
+  }
+  // The list: from the Trips tab (tap one to choose a trip), or for one day of a trip (tap one to add it there).
+  function openSaved(trip, di) {
+    $('sact-title').textContent = 'Saved stops';
+    const box = $('sact-opts'); box.textContent = '';
+    box.append(mk('p', 'fine', trip ? 'Tap one to add it to ' + dayLabel(dayDate(trip, di)) + '.' : 'Tap one to add it to a trip.'));
+    savedStops(trip).forEach((x) => optRow(box, KINDS[lookOf(x.s)].icon, x.s.name,
+      [KINDS[lookOf(x.s)].label, 'From ' + x.trip.name].concat(x.s.status === 'done' ? 'Visited' : 'Not visited').join(' · '),
+      () => { if (trip) { $('dlg-sact').close(); addSaved(trip, di, x.s); } else openSavedOne(x); }));
+    showSact();
+  }
+  function openSavedOne(x) {
+    $('sact-title').textContent = x.s.name;
+    const box = $('sact-opts'); box.textContent = '';
+    if (x.s.where) box.append(mk('p', '', x.s.where));
+    if (x.s.notes) box.append(mk('p', 'tr-notes', x.s.notes));
+    const to = trips.filter((t) => t !== x.trip && !tripOver(t)).sort((a, b) => a.start.localeCompare(b.start));
+    box.append(mk('p', 'fine', to.length ? 'Pick a trip to add it to.' : 'Make a new trip first. Then add it from here.'));
+    to.forEach((t) => optRow(box, 'calendar-days', t.name, tripDates(t), () => openSavedDay(x, t)));
+    if (!to.length) box.append(btn('primary wide', 'New trip', () => { $('dlg-sact').close(); openTripForm(null); }));
+    const off = btn('ghost wide', 'Take off this list', () => { $('dlg-sact').close(); setKeep(x.trip, x.s, false); }); off.dataset.icon = 'x';
+    box.append(off);
+    showSact();
+  }
+  function openSavedDay(x, trip) {
+    if (trip.days.length === 1) { $('dlg-sact').close(); addSaved(trip, 0, x.s); return; }
+    $('sact-title').textContent = 'Which day?';
+    const box = $('sact-opts'); box.textContent = '';
+    trip.days.forEach((d, i) => {
+      if (dayDate(trip, i) < todayISO()) return;
+      const n = d.stops.filter((s) => s.status !== 'skipped').length;
+      optRow(box, 'calendar-days', dayLabel(dayDate(trip, i)), [d.stay, n ? plural(n, 'stop') : 'Nothing planned yet'].filter(Boolean).join(' · '), () => { $('dlg-sact').close(); addSaved(trip, i, x.s); });
+    });
+    showSact();
+  }
+  function addSaved(trip, di, s) {
+    const { name, kind, dur, lat, lon, where, notes, url, book } = s;
+    const copy = normStop({ name, kind, dur, lat, lon, where, notes, url, book });
+    commit(trip, name + ' added to ' + (dayDate(trip, di) === todayISO() ? 'today' : dayLabel(dayDate(trip, di))) + '.', () => placeStop(trip, copy, di, slotFor(trip, di, copy)));
+  }
+
   // Change a stop's time from its sheet: a clock time, or roughly when.
   function openTime(trip, s) {
     $('sact-title').textContent = 'Change time';
@@ -2750,7 +2857,8 @@
     opt('Save a copy', 'A file you can keep or open on another phone', () => exportTrip(trip));
     if (trip.days.some((d) => d.stops.some((x) => !hasLoc(x) && x.kind !== 'travel'))) opt('Find missing map pins', 'Searches for stops without a pin; only clear matches are kept', () => { showToast('Searching\u2026'); locateLater(trip, null, false); });
     opt('Clear all check-offs', 'Puts every stop back to still to do', () => commit(trip, 'Check-offs cleared.', () => trip.days.forEach((d) => d.stops.forEach((s) => { s.status = 'todo'; s.at = null; }))));
-    opt('Delete this trip', 'You can bring it back for 30 days' + (trip.cal && trip.cal.on ? '. Its calendar empties out.' : ''), () => {
+    const kept = trip.days.reduce((a, d) => a + d.stops.filter((s) => s.keep).length, 0);
+    opt('Delete this trip', 'You can bring it back for 30 days' + (kept ? '. ' + plural(kept, 'saved stop') + (kept === 1 ? ' goes' : ' go') + ' with it' : '') + (trip.cal && trip.cal.on ? '. Its calendar empties out.' : ''), () => {
       remember(null, 'Trip deleted.');
       toBin(trip);
       calForget(trip, true);
@@ -2840,6 +2948,7 @@
     $('sf-go-min').value = s && s.go && s.go.min ? s.go.min : '';
     $('sf-err').hidden = true;
     $('sf-del').hidden = !s;
+    $('sf-saved').hidden = !!s || !savedStops(trip).length;
     syncWhere();
     const auto = !s && dayDate(trip, di) === todayISO() && store.get('tp.nearstop', false) === true; // on the trip, and it has been used before
     drawNear(auto ? 'looking' : 'ask');
@@ -3884,6 +3993,7 @@
     $('dlg-trip').addEventListener('close', () => { delete $('tf-err').dataset.ok; });
     $('sf-save').addEventListener('click', saveStopForm);
     $('sf-del').addEventListener('click', deleteStop);
+    $('sf-saved').addEventListener('click', () => { const { trip } = sf, di = parseInt($('sf-day').value, 10); $('dlg-stop').close(); openSaved(trip, di); });
     $('sf-find').addEventListener('click', findPlace);
     $('sf-q-clear').addEventListener('click', () => { $('sf-q').value = ''; $('sf-results').textContent = ''; $('sf-q').focus(); });
     $('sf-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); findPlace(); } });
@@ -3937,5 +4047,5 @@
   // Photos whose stop is gone from every trip (and from Recently deleted) are cleared after a while.
   setTimeout(() => P.sweep([...trips, ...binList().map((x) => x.trip)].flatMap((t) => (t.days || []).flatMap((d) => (d.stops || []).map((s) => s.id)))).catch(() => {}), 15000);
 
-  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitIn, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan, wearFor, guessStays } };
+  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitDays, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan, wearFor, guessStays } };
 })();

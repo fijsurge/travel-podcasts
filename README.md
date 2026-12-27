@@ -57,13 +57,17 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Rate it:** on a visited stop, pick any emojis, as many as you like (😀 🍾 🍾). What they mean is up to you. They
   show on the day and the trip page. In the day's list, up to today, each stop has its own **Visited** button, then
   **Rate it**; the message after Visited offers **Rate it** too. When both phones rate a place, the emojis from both are kept.
+- **Save for another trip** (in a stop's sheet): keeps a place for later, whether you went or not. Find them under
+  **Saved stops** in the Trips tab, or with **Choose a saved stop** when you add a stop. Adding one makes a fresh copy, without
+  the old time, booking, rating or memories. A saved stop lives in its old trip, so deleting that trip takes it off the list.
 - **Memories and photos:** the **Rate it** sheet also has a box for what you want to remember (type or speak); **Add another memory**
   gives each thought its own box (up to 10 a stop). **Add photos** is below it
   (up to 10 a stop). For a train or taxi, use **Add a memory** on the stop. Memories are shared between your phones like the
   rest of the trip. Photos stay on the phone that added them, are not in **Save a copy**, and are lost if the app's data is
   cleared, so keep the originals.
 - **We are running late** (in Change plans): the app suggests new times for the rest of the day, keeps fixed bookings, and moves what no longer
-  fits to the next day. **Fit it back in** finds the best spot for a skipped stop. Nothing changes until you tap Apply.
+  fits to the next day. **Fit it back in** shows the best spot for a skipped stop on each day
+  still to come, leaving out days in another town. Nothing changes until you tap Apply.
 - Every change shows an **Undo** button. With the request relay set up (and its `TRIPS_TOKEN`, see relay/README.md),
   trips are shared between phones through the private repository `travel-podcasts-trips`; without it they stay on the
   phone. **Calendar, slides and more > Save a copy** writes a backup file that **Open a trip file** reads on any phone.
