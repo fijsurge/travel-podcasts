@@ -1509,10 +1509,10 @@
       day.stops.map((s, k) => stopWords(trip, s, at.has(s.id) ? at.get(s.id) : null, k ? day.stops[k - 1] : null)).join(' ');
   }
 
-  // The square that shows a stop's kind at a glance: its colour and icon, or a tick once visited.
+  // The square that shows a stop's kind at a glance: its colour and icon, a tick once visited, or its icon in a dashed edge if skipped.
   function tileEl(s, cls) {
     const t = mk('span', 'k-tile k-' + lookOf(s) + ' ' + s.status + (cls ? ' ' + cls : ''));
-    t.append(window.TPUI.ico(s.status === 'done' ? 'check' : s.status === 'skipped' ? 'skip-forward' : KINDS[lookOf(s)].icon));
+    t.append(window.TPUI.ico(s.status === 'done' ? 'check' : KINDS[lookOf(s)].icon));
     return t;
   }
   // Tapping a stop's icon changes its type: in the stop's sheet, in the day's list, and on the stop shown on the day page.
@@ -2348,7 +2348,7 @@
     const isToday = dayDate(trip, di) === todayISO();
     if (next) {
       opt('alarm-clock', 'We are running late', isToday ? 'Move the rest of today' : 'Move the rest of the day', () => openRework(trip, di));
-      opt('skip-forward', 'Skip the next stop', next.name, () => setStatus(trip, next, 'skipped'));
+      opt('redo-dot', 'Skip the next stop', next.name, () => setStatus(trip, next, 'skipped'));
     }
     if (left.slice(1).some((s) => !s.fixed)) opt('arrow-left-right', 'Swap the order', 'Pick what to do next', () => openSwap(trip, di));
     opt('plus', 'Add a stop', 'Say it, or find it on the map', () => openStopForm(trip, di, null));

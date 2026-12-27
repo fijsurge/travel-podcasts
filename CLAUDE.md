@@ -18,7 +18,8 @@ to a shipped file, so phones pick up the new version.
 
 - **One colour and one icon for each kind of stop, everywhere:** Sight blue `landmark`, Meal rust `utensils`, Drinks berry `martini`, Booking purple
   `ticket`, Travel grey `train-front` (`KINDS`, `lookOf()` and `tileEl()` in trips.js; `--k-*` in style.css). Never use
-  these colours for anything else, and always show the kind in words nearby. Visited is a green tick, skipped a dashed edge.
+  these colours for anything else, and always show the kind in words nearby. Visited is a green tick; skipped keeps its own icon, in
+  grey with a dashed edge, on the map and in the squares.
 - A reserved meal is a Meal labelled "Booked" (`fixed`), not a Booking. Bookings are shows, tours and tickets.
 - **The day view shows one stop at a time:** map, then the next stop with Directions and Visited, then the whole day as short rows.
   In the list each row has one button: Visited, then Rate it (up to today). Any other
@@ -61,6 +62,8 @@ must not require much typing. Treat these as requirements, not polish.
      `data-icon="lucide-name"` on it.
   2. If the icon is new, run `python3 tools/icons.py <lucide-static>/icons` to rebuild `icons/sprite.svg`
      (instructions at the top of that script). Icons are Lucide (https://lucide.dev/icons), nothing else.
+- **Play, pause and next-track symbols are only for audio.** Skipping a stop is `redo-dot` (an arrow hopping over a dot),
+  never `skip-forward`: that looks like it plays an episode.
 - Buttons that are values to choose from (stop numbers, speeds, dates) show the value, not an icon.
 - Same action, same icon, everywhere (Delete is always `trash-2`, Edit always `pencil`, Close/Cancel always `x`).
 - Icon-only buttons (`✕`, `⋯`, arrows) must have an `aria-label`. Content rows and cards that open something
