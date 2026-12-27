@@ -73,7 +73,7 @@
       fixed: !!s.fixed,
       lat: lat != null && lon != null ? lat : null,
       lon: lat != null && lon != null ? lon : null,
-      where: String(s.where || '').slice(0, 200),
+      where: s.where === 'undefined' ? '' : String(s.where || '').slice(0, 200), // an older version could save that word
       notes: String(s.notes || '').slice(0, 1000),
       status: s.status === 'done' || s.status === 'skipped' ? s.status : 'todo',
       at: num(s.at),
@@ -2929,7 +2929,7 @@
   /* ---------- stop form ---------- */
   let sf = null; // { trip, di, stop|null, lat, lon, spot: the place in the day, once chosen by hand }
   function openStopForm(trip, di, s) {
-    sf = { trip, di, stop: s, lat: s ? s.lat : null, lon: s ? s.lon : null };
+    sf = { trip, di, stop: s, lat: s ? s.lat : null, lon: s ? s.lon : null, addr: s ? s.where : '' }; // addr: the address already on the stop, never replaced without asking
     $('sf-title').textContent = s ? 'Edit stop' : 'Add a stop';
     $('sf-name').value = s ? s.name : '';
     const daySel = $('sf-day'); daySel.textContent = '';
@@ -3026,15 +3026,29 @@
     else { try { my.around = await placesAround(at); if (!my.around.length) my.aroundNote = 'No places found close by.'; } catch (e) { my.aroundNote = 'The map search did not answer.'; } }
     if (still()) drawNear('list');
   }
+  // A place was picked. The address already on the stop, or a street address just typed, stays word for word; the map's own
+  // wording is only used when there is none, or after a tap on "Use the map's address".
+  const isAddress = (q) => /\d/.test(q) && (STREET.test(q) || /\b[a-z]\d[\dw] ?[a-z0-9]{4}\b/i.test(q));
+  function pickAddress(q, theirs) {
+    const out = $('sf-results'), mine = isAddress(q) ? q : sf.addr;
+    out.textContent = '';
+    $('sf-q').value = mine || theirs || q;
+    if (!mine || !theirs || plain(mine) === plain(theirs)) return;
+    const li = mk('li', ''), b = btn('ghost small', 'Use the map\u2019s address', () => { sf.addr = ''; $('sf-q').value = theirs; out.textContent = ''; });
+    b.dataset.icon = 'map-pin';
+    li.append(mk('p', 'fine', 'Pin set. Your address is kept.'), mk('p', 'fine', 'The map says: ' + theirs), b); out.append(li);
+  }
   function pickNear(p) {
     if (p.name) {
       const n = $('sf-name'), was = n.value.trim();
       if (!was || was === sf.nearName) { n.value = p.name.slice(0, 80); sf.nearName = n.value; }
       if (!sf.stop && !sf.kindSet) { $('sf-kind').value = nearKind(p.key, p.v); fillDurs(KINDS[$('sf-kind').value].dur); }
-      $('sf-q').value = p.where;
-    } else if ($('sf-q').value === sf.nearWhere) $('sf-q').value = '';
-    sf.nearWhere = p.name ? p.where : '';
-    $('sf-results').textContent = '';
+      pickAddress('', p.where);
+    } else {
+      if ($('sf-q').value === sf.nearWhere) $('sf-q').value = '';
+      $('sf-results').textContent = '';
+    }
+    sf.nearWhere = p.name && !sf.addr ? p.where : '';
     setLoc(p.lat, p.lon, true);
     drawNear('picked', p.name || 'where you are now');
   }
@@ -3147,11 +3161,14 @@
     if (!r.ok) return [];
     return ((await r.json()).features || []).map((f) => {
       const p = f.properties || {};
-      const street = [p.street, p.housenumber].filter(Boolean).join(' ');
-      const kind = p.osm_value && !/^(yes|house|residential|unclassified)$/.test(p.osm_value) ? p.osm_value.replace(/_/g, ' ') : '';
-      const where = [street, p.district || p.locality, p.city || p.town || p.village, p.country].filter(Boolean).join(', ');
-      return { name: p.name || street || where.split(',')[0], sub: [kind, where].filter(Boolean).join(' · '), full: [p.name, where].filter(Boolean).join(', '), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], num: p.housenumber || '', kerb: isKerb(p.osm_key, p.osm_value) };
-    }).filter((x) => x.name && isFinite(x.lat) && isFinite(x.lon) && !(doors && x.kerb));
+      const street = (/^(IE|GB|US|CA|AU|NZ|FR)$/i.test(p.countrycode || '') ? [p.housenumber, p.street] : [p.street, p.housenumber]).filter(Boolean).join(' ');
+      const road = p.osm_key === 'highway' && !isKerb(p.osm_key, p.osm_value);
+      const area = [p.district || p.locality, p.city || p.town || p.village].filter((x, i, l) => x && !/\b(ED|Electoral Division|Ward \d+|Municipal District)\b/.test(x) && l.indexOf(x) === i);
+      const kind = road ? 'street' : p.osm_value && !/^(yes|house|residential|unclassified)$/.test(p.osm_value) ? p.osm_value.replace(/_/g, ' ') : '';
+      const where = [street, ...area, p.postcode, p.country].filter(Boolean).join(', ');
+      return { name: p.name || street || where.split(',')[0], sub: [kind, where].filter(Boolean).join(' · '), full: [p.name, where].filter(Boolean).join(', '), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], num: p.housenumber || '', key: p.osm_key || '', road, kerb: isKerb(p.osm_key, p.osm_value) };
+    }).filter((x) => x.name && isFinite(x.lat) && isFinite(x.lon) && !(doors && x.kerb))
+      .sort((a, b) => (STREET.test(q) ? 0 : a.road - b.road)); // a place before a street of the same name
   }
   async function nominatim(q, near) {
     let url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=' + encodeURIComponent(q);
@@ -3203,7 +3220,8 @@
       // 1. The place by name (and its area), kept only when the name clearly matches.
       let list = [];
       try { list = await photon(words(s.name).join(' ') + (s.where ? ', ' + s.where : ''), near); } catch (e) { /* skip */ }
-      let hit = list.find((p) => metres(near, p) < 25000 && sameName(s.name, p.name));
+      // A street only counts when the address names it too: "The Avenue" on Main Street is a restaurant, not a road.
+      let hit = list.find((p) => metres(near, p) < 25000 && sameName(s.name, p.name) && (!p.road || !s.where || sameName(p.name, s.where)));
       // 2. Its street address, as Claude gives it ("20-21 Temple Bar, Dublin 2"): kept when the street matches.
       const street = streetOf(s.where);
       if (!hit && street) {
@@ -3233,8 +3251,12 @@
     const kerb = (d.features || []).map((f) => ({ name: (f.properties || {}).name || '', lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] }))
       .find((p) => { const m = metres(s, p); return m <= KERB_AT || (m <= KERB_NAMED && like(p)); });
     if (!kerb) return null;
-    for (const n of names) {
-      const hit = (await photon(words(n).join(' '), s)).find((p) => !p.kerb && metres(s, p) < 500 && sameName(n, p.name));
+    // Search for the name the bus stop shares. Big estates have theirs at the gate, so one that shares it may be far from the door.
+    const shared = names.filter((n) => sameName(n, kerb.name)), reach = shared.length ? 3000 : 500;
+    for (const n of shared.length ? shared : names) {
+      const extra = (p) => words(p.name).length;
+      const hit = (await photon(words(n).join(' '), s)).filter((p) => !p.kerb && !p.road && metres(s, p) < reach && sameName(n, p.name))
+        .sort((x, y) => extra(x) - extra(y) || (x.key === 'shop') - (y.key === 'shop') || metres(s, x) - metres(s, y))[0];
       if (hit) return metres(s, hit) > metres(s, kerb) ? hit : null; // already nearer the door: leave it
     }
     return null;
@@ -3291,8 +3313,8 @@
   }
   function knownPlaces() {
     const seen = new Set(), out = [];
-    const add = (name, lat, lon, sub) => { const k = plain(name) + '|' + lat.toFixed(4); if (seen.has(k)) return; seen.add(k); out.push({ name, lat, lon, sub }); };
-    trips.forEach((t) => t.days.forEach((d) => d.stops.forEach((x) => { if (hasLoc(x)) add(x.name, x.lat, x.lon, 'In ' + t.name); })));
+    const add = (name, lat, lon, sub, where) => { const k = plain(name) + '|' + lat.toFixed(4); if (seen.has(k)) return; seen.add(k); out.push({ name, lat, lon, sub, where: where || '' }); };
+    trips.forEach((t) => t.days.forEach((d) => d.stops.forEach((x) => { if (hasLoc(x)) add(x.name, x.lat, x.lon, 'In ' + t.name, x.where); })));
     (T.episodes() || []).forEach((e) => { try { T.stopsOf(e).forEach((x) => add(x.name, x.lat, x.lon, 'Walking tour: ' + e.title)); } catch (err) { /* no stops */ } });
     return out;
   }
@@ -3310,7 +3332,7 @@
     out.textContent = '';
     if (!q) return;
     const c = parseCoords(q);
-    if (c) { setLoc(c.lat, c.lon, true); out.append(mk('li', 'fine', 'Location set from what you pasted.')); return; }
+    if (c) { setLoc(c.lat, c.lon, true); $('sf-q').value = ''; pickAddress('', mapsLabel(q)); out.append(mk('li', 'fine', 'Location set from what you pasted.')); return; }
     if (/maps\.app\.goo\.gl|goo\.gl\/maps/.test(q)) {
       const short = (q.match(/https?:\/\/\S+/) || [q])[0];
       if (!T.relayReady() || !store.get('tp.maps.ok', false) || !T.online()) { out.append(mk('li', 'fine', 'That short link hides the place. Open it, copy the address, and paste that here.')); return; }
@@ -3322,7 +3344,7 @@
       const label = mapsLabel(url);
       if (label && !$('sf-name').value.trim()) $('sf-name').value = label.split(',')[0].slice(0, 80);
       const at = parseCoords(url);
-      if (at) { setLoc(at.lat, at.lon, true); $('sf-q').value = label || url; out.append(mk('li', 'fine', 'Location set from the Google Maps link.')); return; }
+      if (at) { setLoc(at.lat, at.lon, true); pickAddress('', label); out.append(mk('li', 'fine', 'Location set from the Google Maps link.')); return; }
       if (!label) { out.append(mk('li', 'fine', 'That link did not say where the place is. Copy its address instead.')); return; }
       $('sf-q').value = label; // name and address: search for them
       return findPlace();
@@ -3353,8 +3375,7 @@
       const b = btn('opt', '', () => {
         setLoc(p.lat, p.lon, true);
         if (!$('sf-name').value.trim()) $('sf-name').value = p.name.slice(0, 80);
-        $('sf-q').value = p.full;
-        out.textContent = '';
+        pickAddress(q, p.full || p.where || '');
       });
       b.dataset.icon = 'map-pin';
       b.append(mk('span', '', p.name), mk('small', '', p.sub));

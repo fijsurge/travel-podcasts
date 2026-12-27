@@ -102,6 +102,7 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - Place search uses OpenStreetMap data (Photon, then Nominatim), when you tap Find; a Google Maps link helps with places they don't list.
 - Pins go to the place itself, not a bus stop or car park with the same name (search "bus stop ..." to get one). When you
   open a trip that is not over, the app checks each saved pin once with Photon, and moves one that sits on a bus stop to the place. **Undo** puts it back.
+- An address you saved or typed is never swapped for the map's wording. Picking a search result only sets the pin; **Use the map's address** changes the address too.
 
 ## Add an episode
 - In the app: **Add an episode**, then paste markdown or choose a `.md` file. Stays on that phone only.
