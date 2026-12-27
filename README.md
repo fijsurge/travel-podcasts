@@ -99,7 +99,9 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Are you there now?** When adding or editing a stop, **Find places near me** lists what is around you; a tap fills in the name,
   type and pin. It sends your location to Photon or Overpass (OpenStreetMap data). After the first use it runs by
   itself when you add a stop to today.
-- Place search uses OpenStreetMap data (Photon, then Nominatim), only when you tap Find; a Google Maps link helps with places they don't list.
+- Place search uses OpenStreetMap data (Photon, then Nominatim), when you tap Find; a Google Maps link helps with places they don't list.
+- Pins go to the place itself, not a bus stop or car park with the same name (search "bus stop ..." to get one). When you
+  open a trip that is not over, the app checks each saved pin once with Photon, and moves one that sits on a bus stop to the place. **Undo** puts it back.
 
 ## Add an episode
 - In the app: **Add an episode**, then paste markdown or choose a `.md` file. Stays on that phone only.

@@ -162,7 +162,8 @@ Write a one-line `summary`, such as "Storybook ready: 9 days, a Vibe Meter for e
 - `lat`/`lon` for every place you can pin. **The cloud session's network blocks Photon, Nominatim and Wikipedia**:
   try `curl` on one of them once, and if it is refused, do not try the others. Use `WebSearch` and `WebFetch` instead:
   - Coordinates: when a page you open (the place's site, Wikipedia via search, a listing) states them, give them.
-    Never estimate them.
+    Never estimate them. They must be the building itself, not a bus stop, car park or street with the same name: the
+    family walks or takes a taxi to the door.
   - Street address: **always give it in `where`**, with house number, street, town and postcode, such as
     `"20-21 Temple Bar, Dublin 2, D02 ET66"`. Take it from the place's own site or a listing. The app turns an
     address into a pin on the phone, so an exact address is as good as coordinates.

@@ -1236,6 +1236,7 @@
       const trip = tripById(cur.id);
       if (!trip) { location.hash = '#/trips'; if (cur.page !== 'list' && sync.changed) showToast('That trip was deleted on the other phone.'); return; }
       if (cur.page === 'trip') renderTrip(trip); else renderDay(trip, Math.min(Math.max(cur.day, 0), trip.days.length - 1));
+      checkPins(trip);
     }
     if (!fresh) window.scrollTo({ top: y });
   }
@@ -3128,25 +3129,37 @@
     if (m && m.getZoom() >= 9) { const c = m.getCenter(); return { lat: c.lat, lon: c.lng }; }
     return null;
   }
-  async function photon(q, near) {
+  /* The door, not the kerb. A bus stop or car park often carries the name of the place beside it ("Glenroyal Hotel"), and
+   * we walk or take a taxi, so those are left out of a search unless its words ask for one. */
+  const KERB = ['highway:bus_stop', 'highway:platform', 'public_transport:platform', 'public_transport:stop_position', 'public_transport:stop_area', 'railway:tram_stop', 'railway:platform', 'railway:stop',
+    'amenity:taxi', 'amenity:parking', 'amenity:parking_entrance', 'amenity:charging_station', 'amenity:bicycle_parking', 'amenity:bicycle_rental'];
+  const isKerb = (key, v) => KERB.includes(key + ':' + v);
+  const RIDE = /\b(bus|tram|luas|dart|platform|car park|parking|taxi rank)\b/, STATION = /\b(coach|train|rail|railway|metro|subway|station|terminal)\b/;
+  const A_PLACE = /\b(hotel|inn|pub|bar|restaurant|cafe|house|museum|theatre|theater|hostel)\b/;
+  const wantsKerb = (t) => { const x = plain(t); return RIDE.test(x) || (STATION.test(x) && !A_PLACE.test(x)); };
+  async function photon(q, near, all) {
     let url = 'https://photon.komoot.io/api/?limit=6&lang=en&q=' + encodeURIComponent(q);
+    const doors = !all && !wantsKerb(q);
+    if (doors) url += KERB.map((k) => '&osm_tag=' + encodeURIComponent('!' + k)).join('');
     if (near) url += '&lat=' + near.lat.toFixed(4) + '&lon=' + near.lon.toFixed(4);
-    const r = await fetch(url);
+    let r = await fetch(url);
+    if (!r.ok && doors) r = await fetch(url.replace(/&osm_tag=[^&]*/g, '')); // the filter was refused: the list is sorted out below
     if (!r.ok) return [];
     return ((await r.json()).features || []).map((f) => {
       const p = f.properties || {};
       const street = [p.street, p.housenumber].filter(Boolean).join(' ');
       const kind = p.osm_value && !/^(yes|house|residential|unclassified)$/.test(p.osm_value) ? p.osm_value.replace(/_/g, ' ') : '';
       const where = [street, p.district || p.locality, p.city || p.town || p.village, p.country].filter(Boolean).join(', ');
-      return { name: p.name || street || where.split(',')[0], sub: [kind, where].filter(Boolean).join(' · '), full: [p.name, where].filter(Boolean).join(', '), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] };
-    }).filter((x) => x.name && isFinite(x.lat) && isFinite(x.lon));
+      return { name: p.name || street || where.split(',')[0], sub: [kind, where].filter(Boolean).join(' · '), full: [p.name, where].filter(Boolean).join(', '), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], num: p.housenumber || '', kerb: isKerb(p.osm_key, p.osm_value) };
+    }).filter((x) => x.name && isFinite(x.lat) && isFinite(x.lon) && !(doors && x.kerb));
   }
   async function nominatim(q, near) {
     let url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=' + encodeURIComponent(q);
     if (near) url += '&viewbox=' + [near.lon - 0.4, near.lat + 0.3, near.lon + 0.4, near.lat - 0.3].map((v) => v.toFixed(4)).join(',');
     const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
     const list = r.ok ? await r.json() : [];
-    return list.map((p) => ({ name: p.name || p.display_name.split(',')[0], sub: p.display_name, full: p.display_name, lat: parseFloat(p.lat), lon: parseFloat(p.lon) }));
+    return list.map((p) => ({ name: p.name || p.display_name.split(',')[0], sub: p.display_name, full: p.display_name, lat: parseFloat(p.lat), lon: parseFloat(p.lon), kerb: isKerb(p.category, p.type) }))
+      .filter((p) => !p.kerb || wantsKerb(q));
   }
   // The place a full Google Maps link names: "q=Name, address" or ".../maps/place/Name+Address/...".
   function mapsLabel(url) {
@@ -3174,6 +3187,11 @@
     const st = part.replace(/\b\d+[a-z]?([\-\/]\d+[a-z]?)?\b/gi, ' ').replace(/\s+/g, ' ').trim();
     return words(st).length ? st : '';
   }
+  // The house numbers in that same part: "20-21 Temple Bar, Dublin 2" -> 20, 21.
+  function numbersOf(where) {
+    const part = String(where || '').split(',').find((x) => /\d/.test(x) && /[a-z]{3}/i.test(x));
+    return (part || '').toLowerCase().match(/\b\d+[a-z]?\b/g) || [];
+  }
   async function locateStops(trip, ids) {
     const pinned = trip.days.flatMap((d) => d.stops).filter(hasLoc);
     if (!pinned.length || !T.online()) return 0;
@@ -3191,7 +3209,8 @@
       if (!hit && street) {
         await pause();
         try { list = await photon(s.where, near); } catch (e) { list = []; }
-        hit = list.find((p) => metres(near, p) < 25000 && sameName(street, p.full));
+        const nums = numbersOf(s.where), on = list.filter((p) => metres(near, p) < 25000 && sameName(street, p.full));
+        hit = on.find((p) => numbersOf(p.num + ' street').some((n) => nums.includes(n))) || on[0]; // that very house, before the street
       }
       if (hit) { s.lat = hit.lat; s.lon = hit.lon; if (!s.where) s.where = hit.full.slice(0, 200); found++; }
       await pause();
@@ -3202,6 +3221,53 @@
     const n = await locateStops(trip, ids);
     if (n) { save(trip); if (tripsVisible() && !dialogOpen()) render(); }
     if (n || !quiet) showToast(n ? 'Found map pins for ' + n + (n === 1 ? ' stop.' : ' stops.') : 'No clear matches for the stops without pins.');
+  }
+  /* Pins already saved on a bus stop or car park instead of the place it is named after: each pin is checked once, when
+   * its trip is open, and moved only when the place itself is found close by. Undo puts it back. */
+  const KERB_AT = 5, KERB_NAMED = 25; // metres: on top of one, or near one that carries the stop's name
+  let checkingPins = false;
+  async function doorFor(s) {
+    const names = [s.name, s.where.split(',')[0]].filter((n) => words(n).length);
+    const like = (p) => names.some((n) => sameName(n, p.name));
+    const d = await getJson('https://photon.komoot.io/reverse?lang=en&limit=10&lat=' + s.lat.toFixed(5) + '&lon=' + s.lon.toFixed(5) + '&radius=0.05' + KERB.map((k) => '&osm_tag=' + k).join(''));
+    const kerb = (d.features || []).map((f) => ({ name: (f.properties || {}).name || '', lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] }))
+      .find((p) => { const m = metres(s, p); return m <= KERB_AT || (m <= KERB_NAMED && like(p)); });
+    if (!kerb) return null;
+    for (const n of names) {
+      const hit = (await photon(words(n).join(' '), s)).find((p) => !p.kerb && metres(s, p) < 500 && sameName(n, p.name));
+      if (hit) return metres(s, hit) > metres(s, kerb) ? hit : null; // already nearer the door: leave it
+    }
+    return null;
+  }
+  async function checkPins(trip) {
+    if (checkingPins || !T.online() || dayDate(trip, trip.days.length - 1) < todayISO()) return;
+    const seen = store.get('tp.pins.checked', {}) || {}, at = (s) => s.lat + ',' + s.lon, key = (id, pin) => id + '@' + pin; // by stop and pin, so an undone move is not made again
+    const isRide = (s) => wantsKerb(s.name) || (s.kind === 'travel' && (RIDE.test(plain(s.name)) || STATION.test(plain(s.name))));
+    const want = trip.days.flatMap((d) => d.stops).filter((s) => hasLoc(s) && s.status !== 'skipped' && !isRide(s) && !seen[key(s.id, at(s))]).slice(0, 60);
+    if (!want.length) return;
+    checkingPins = true;
+    const moves = [], done = {};
+    try {
+      for (const s of want) {
+        const was = at(s), hit = await doorFor(s);
+        done[key(s.id, was)] = 1;
+        if (hit) { moves.push({ id: s.id, was, lat: hit.lat, lon: hit.lon }); done[key(s.id, at(hit))] = 1; }
+        await new Promise((r) => setTimeout(r, 350)); // gentle on the free search service
+      }
+    } catch (e) { /* no answer: the rest are checked next time */ }
+    const now = tripById(trip.id); // a sync may have replaced it meanwhile
+    const go = now ? moves.map((m) => ({ m, f: findStop(now, m.id) })).filter((x) => x.f && at(x.f.s) === x.m.was) : [];
+    // Never in the way of a sheet that is open or an Undo still on offer: those pins wait for the next look.
+    const wait = go.length && (dialogOpen() || !$('trip-undo').hidden);
+    if (wait) go.forEach((x) => { delete done[key(x.m.id, x.m.was)]; });
+    store.set('tp.pins.checked', Object.fromEntries(Object.entries(Object.assign(seen, done)).slice(-1000)));
+    checkingPins = false;
+    if (!go.length || wait) return;
+    const label = go.length === 1 ? 'Pin moved to the door of ' + go[0].f.s.name + '.' : go.length + ' pins moved to the right door.';
+    remember(now, label);
+    go.forEach(({ m, f }) => { f.s.lat = m.lat; f.s.lon = m.lon; });
+    save(now); offerUndo(label);
+    if (tripsVisible()) render();
   }
   /* Spelling that doesn't have to be right. Places already known (every trip's pinned stops, every walking-tour
    * stop) are matched loosely, word by word, allowing a letter or two wrong per word; and when the map search
@@ -3233,7 +3299,7 @@
   function fuzzyKnown(q) {
     const qw = plain(q).split(' ').filter((w) => w.length > 2);
     if (!qw.length) return [];
-    return knownPlaces().map((p) => {
+    return knownPlaces().filter((p) => !wantsKerb(p.name) || wantsKerb(q)).map((p) => {
       const pw = plain(p.name).split(' ').filter((w) => w.length > 2);
       const hits = qw.filter((w) => pw.some((x) => wordClose(w, x))).length;
       return { p, score: hits / qw.length };
@@ -3269,6 +3335,7 @@
     if (online) {
       try { list = await photon(q, near); } catch (e) { /* try the other */ }
       if (!list.length) { try { list = await nominatim(q, near); } catch (e) { /* none */ } }
+      if (!list.length) { try { list = await photon(q, near, true); } catch (e) { /* none */ } } // only a bus stop has that name: offer it, labelled
     }
     // Nothing: perhaps one word is misspelled. Try leaving each word out in turn (longest words kept longest).
     const qw = q.split(/\s+/).filter(Boolean);
@@ -4047,5 +4114,5 @@
   // Photos whose stop is gone from every trip (and from Recently deleted) are cleared after a while.
   setTimeout(() => P.sweep([...trips, ...binList().map((x) => x.trip)].flatMap((t) => (t.days || []).flatMap((d) => (d.stops || []).map((s) => s.id)))).catch(() => {}), 15000);
 
-  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitDays, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan, wearFor, guessStays } };
+  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, checkPins, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitDays, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan, wearFor, guessStays } };
 })();
