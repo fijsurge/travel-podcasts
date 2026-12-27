@@ -63,7 +63,8 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
   rest of the trip. Photos stay on the phone that added them, are not in **Save a copy**, and are lost if the app's data is
   cleared, so keep the originals.
 - **We are running late** (in Change plans): the app suggests new times for the rest of the day, keeps fixed bookings, and moves what no longer
-  fits to the next day. **Fit it back in** finds the best spot for a skipped stop. Nothing changes until you tap Apply.
+  fits to the next day. **Fit it back in** shows the best spot for a skipped stop on each day
+  still to come, leaving out days in another town. Nothing changes until you tap Apply.
 - Every change shows an **Undo** button. With the request relay set up (and its `TRIPS_TOKEN`, see relay/README.md),
   trips are shared between phones through the private repository `travel-podcasts-trips`; without it they stay on the
   phone. **Calendar, slides and more > Save a copy** writes a backup file that **Open a trip file** reads on any phone.
