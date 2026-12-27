@@ -82,6 +82,7 @@
       go: normGo(s.go),
       check: normCheck(s.check),
       ...(s.cal === 'in' || s.cal === 'out' ? { cal: s.cal } : {}), // in or out of the trip calendar, whatever its rule says
+      ...(s.keep === true ? { keep: true } : {}), // saved for another trip (openSaved)
       ...(rate.length ? { rate } : {}),
       ...(memo ? { memo } : {}),
       ...(num(s.off) != null ? { off: s.off } : {}), // minutes the phone's clock was ahead of UTC when it was ticked, so `at` reads right back home
@@ -1278,6 +1279,8 @@
     box.append(ul);
     box.append(btn('primary wide', '＋ New trip', () => openTripForm(null)));
     if (canAsk()) box.append(btn('ghost wide', 'Bring in an itinerary', () => openAsk('new', null)));
+    const kept = savedStops().length;
+    if (kept) box.append(btn('ghost wide', 'Saved stops (' + kept + ')', () => openSaved(null)));
     const imp = btn('ghost wide', 'Open a trip file', () => $('trip-file').click());
     box.append(imp);
     const binN = binList().length;
@@ -2674,6 +2677,7 @@
       });
     });
     opt(box, 'pencil', 'Edit details', 'Notes, place, length', () => openStopForm(trip, di, s));
+    if (s.kind !== 'travel') opt(box, 'bookmark', s.keep ? 'Saved for another trip' : 'Save for another trip', s.keep ? 'Tap to take it off your saved stops' : 'Find it later in the Trips tab', () => setKeep(trip, s, !s.keep));
     const extra = mk('div', 'so-extra'); extra.hidden = true;
     if (prev) opt(extra, legIcon(s), 'How to get there', 'Walk, bus, taxi, car or bike', () => openLeg(trip, prev, s));
     if (s.status === 'todo' && !s.fixed) opt(extra, 'clock', 'Find a better time for it', 'See which days have room', () => openFit(trip, di, s));
@@ -2684,6 +2688,61 @@
     box.append(m, extra);
     showSact();
   }
+
+  /* ---------- saved stops: places to keep for another trip, visited or not ----------
+   * A saved stop stays in its own trip with keep: true, so it syncs like the rest of the trip. Adding it to another
+   * trip makes a fresh copy: the place and its notes, without the old time, booking, rating or memories. */
+  const savedStops = (not) => trips.slice().sort((a, b) => b.start.localeCompare(a.start)).filter((t) => t !== not)
+    .flatMap((t) => t.days.flatMap((d) => d.stops.filter((s) => s.keep).map((s) => ({ trip: t, s }))));
+  const tripOver = (t) => dayDate(t, t.days.length - 1) < todayISO();
+  function setKeep(trip, s, on) {
+    commit(trip, s.name + (on ? ' is saved for another trip.' : ' is off your saved stops.'), () => { const f = findStop(trip, s.id); if (!f) return; if (on) f.s.keep = true; else delete f.s.keep; });
+  }
+  function optRow(box, icon, text, sub, fn) {
+    const b = mk('button', 'opt'); b.type = 'button'; b.dataset.icon = icon;
+    b.append(mk('span', '', text)); if (sub) b.append(mk('small', '', sub));
+    b.addEventListener('click', fn); box.append(b);
+  }
+  // The list: from the Trips tab (tap one to choose a trip), or for one day of a trip (tap one to add it there).
+  function openSaved(trip, di) {
+    $('sact-title').textContent = 'Saved stops';
+    const box = $('sact-opts'); box.textContent = '';
+    box.append(mk('p', 'fine', trip ? 'Tap one to add it to ' + dayLabel(dayDate(trip, di)) + '.' : 'Tap one to add it to a trip.'));
+    savedStops(trip).forEach((x) => optRow(box, KINDS[lookOf(x.s)].icon, x.s.name,
+      [KINDS[lookOf(x.s)].label, 'From ' + x.trip.name].concat(x.s.status === 'done' ? 'Visited' : 'Not visited').join(' · '),
+      () => { if (trip) { $('dlg-sact').close(); addSaved(trip, di, x.s); } else openSavedOne(x); }));
+    showSact();
+  }
+  function openSavedOne(x) {
+    $('sact-title').textContent = x.s.name;
+    const box = $('sact-opts'); box.textContent = '';
+    if (x.s.where) box.append(mk('p', '', x.s.where));
+    if (x.s.notes) box.append(mk('p', 'tr-notes', x.s.notes));
+    const to = trips.filter((t) => t !== x.trip && !tripOver(t)).sort((a, b) => a.start.localeCompare(b.start));
+    box.append(mk('p', 'fine', to.length ? 'Pick a trip to add it to.' : 'Make a new trip first. Then add it from here.'));
+    to.forEach((t) => optRow(box, 'calendar-days', t.name, tripDates(t), () => openSavedDay(x, t)));
+    if (!to.length) box.append(btn('primary wide', 'New trip', () => { $('dlg-sact').close(); openTripForm(null); }));
+    const off = btn('ghost wide', 'Take off this list', () => { $('dlg-sact').close(); setKeep(x.trip, x.s, false); }); off.dataset.icon = 'x';
+    box.append(off);
+    showSact();
+  }
+  function openSavedDay(x, trip) {
+    if (trip.days.length === 1) { $('dlg-sact').close(); addSaved(trip, 0, x.s); return; }
+    $('sact-title').textContent = 'Which day?';
+    const box = $('sact-opts'); box.textContent = '';
+    trip.days.forEach((d, i) => {
+      if (dayDate(trip, i) < todayISO()) return;
+      const n = d.stops.filter((s) => s.status !== 'skipped').length;
+      optRow(box, 'calendar-days', dayLabel(dayDate(trip, i)), [d.stay, n ? plural(n, 'stop') : 'Nothing planned yet'].filter(Boolean).join(' · '), () => { $('dlg-sact').close(); addSaved(trip, i, x.s); });
+    });
+    showSact();
+  }
+  function addSaved(trip, di, s) {
+    const { name, kind, dur, lat, lon, where, notes, url, book } = s;
+    const copy = normStop({ name, kind, dur, lat, lon, where, notes, url, book });
+    commit(trip, name + ' added to ' + (dayDate(trip, di) === todayISO() ? 'today' : dayLabel(dayDate(trip, di))) + '.', () => placeStop(trip, copy, di, slotFor(trip, di, copy)));
+  }
+
   // Change a stop's time from its sheet: a clock time, or roughly when.
   function openTime(trip, s) {
     $('sact-title').textContent = 'Change time';
@@ -2798,7 +2857,8 @@
     opt('Save a copy', 'A file you can keep or open on another phone', () => exportTrip(trip));
     if (trip.days.some((d) => d.stops.some((x) => !hasLoc(x) && x.kind !== 'travel'))) opt('Find missing map pins', 'Searches for stops without a pin; only clear matches are kept', () => { showToast('Searching\u2026'); locateLater(trip, null, false); });
     opt('Clear all check-offs', 'Puts every stop back to still to do', () => commit(trip, 'Check-offs cleared.', () => trip.days.forEach((d) => d.stops.forEach((s) => { s.status = 'todo'; s.at = null; }))));
-    opt('Delete this trip', 'You can bring it back for 30 days' + (trip.cal && trip.cal.on ? '. Its calendar empties out.' : ''), () => {
+    const kept = trip.days.reduce((a, d) => a + d.stops.filter((s) => s.keep).length, 0);
+    opt('Delete this trip', 'You can bring it back for 30 days' + (kept ? '. ' + plural(kept, 'saved stop') + (kept === 1 ? ' goes' : ' go') + ' with it' : '') + (trip.cal && trip.cal.on ? '. Its calendar empties out.' : ''), () => {
       remember(null, 'Trip deleted.');
       toBin(trip);
       calForget(trip, true);
@@ -2888,6 +2948,7 @@
     $('sf-go-min').value = s && s.go && s.go.min ? s.go.min : '';
     $('sf-err').hidden = true;
     $('sf-del').hidden = !s;
+    $('sf-saved').hidden = !!s || !savedStops(trip).length;
     syncWhere();
     const auto = !s && dayDate(trip, di) === todayISO() && store.get('tp.nearstop', false) === true; // on the trip, and it has been used before
     drawNear(auto ? 'looking' : 'ask');
@@ -3932,6 +3993,7 @@
     $('dlg-trip').addEventListener('close', () => { delete $('tf-err').dataset.ok; });
     $('sf-save').addEventListener('click', saveStopForm);
     $('sf-del').addEventListener('click', deleteStop);
+    $('sf-saved').addEventListener('click', () => { const { trip } = sf, di = parseInt($('sf-day').value, 10); $('dlg-stop').close(); openSaved(trip, di); });
     $('sf-find').addEventListener('click', findPlace);
     $('sf-q-clear').addEventListener('click', () => { $('sf-q').value = ''; $('sf-results').textContent = ''; $('sf-q').focus(); });
     $('sf-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); findPlace(); } });

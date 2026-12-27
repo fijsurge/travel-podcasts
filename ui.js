@@ -27,6 +27,7 @@
   const ICON_RULES = [
     [/^(✕|×|x)$/i, 'x'], [/^clear the search/i, 'x'], [/^↑$/, 'arrow-up'], [/^↓$/, 'arrow-down'], [/^(⋯|…|\.\.\.)$/, 'ellipsis'],
     [/read (it |this |the day )?aloud|stop reading/i, 'volume-2'], [/^(speak|stop listening)/i, 'mic'],
+    [/saved stop|another trip/i, 'bookmark'],
     [/calendar file|apple calendar|google calendar|add to calendar/i, 'calendar-plus'],
     [/subscribe/i, 'calendar-sync'], [/stop the calendar/i, 'calendar-x'], [/^calendar/i, 'calendar'],
     [/new link/i, 'link'], [/^copy|copied/i, 'copy'],

@@ -57,6 +57,9 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Rate it:** on a visited stop, pick any emojis, as many as you like (😀 🍾 🍾). What they mean is up to you. They
   show on the day and the trip page. In the day's list, up to today, each stop has its own **Visited** button, then
   **Rate it**; the message after Visited offers **Rate it** too. When both phones rate a place, the emojis from both are kept.
+- **Save for another trip** (in a stop's sheet): keeps a place for later, whether you went or not. Find them under
+  **Saved stops** in the Trips tab, or with **Choose a saved stop** when you add a stop. Adding one makes a fresh copy, without
+  the old time, booking, rating or memories. A saved stop lives in its old trip, so deleting that trip takes it off the list.
 - **Memories and photos:** the **Rate it** sheet also has a box for what you want to remember (type or speak); **Add another memory**
   gives each thought its own box (up to 10 a stop). **Add photos** is below it
   (up to 10 a stop). For a train or taxi, use **Add a memory** on the stop. Memories are shared between your phones like the
