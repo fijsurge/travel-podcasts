@@ -14,6 +14,13 @@ CSS and JavaScript; works offline through `sw.js`.
 When a shipped file is added or renamed, add it to `SHELL` in `sw.js`. Bump `CACHE` in `sw.js` with every change
 to a shipped file, so phones pick up the new version.
 
+## Writing episodes
+
+- **`tools/STYLE.md` is the rule for every script.** It overrules the `travel-podcast-episode` skill, whose style notes may be
+  out of date: no bets, tallies, "We'll get there" or "Not quite" as catchphrases, and no joke quota.
+- Copy how the hosts talk from `episodes/celbridge-walk-main-street-castletown.md` (interruptions, small tangents). Use older
+  episodes for structure only.
+
 ## Trips: how a stop looks
 
 - **One colour and one icon for each kind of stop, everywhere:** Sight blue `landmark`, Meal rust `utensils`, Drinks berry `martini`, Booking purple
