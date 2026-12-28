@@ -30,93 +30,113 @@ Anna: How big?
 
 Ben: Big enough that it was once the biggest private house in Ireland.
 
-Anna: Okay. Bet. I say the town was built for the house.
+Anna: And we're starting at the house?
 
-Ben: Hm. Partly. We'll get there.
+Ben: We're starting at a pub.
+
+Anna: I knew I liked this walk.
 
 ## Stop 1: Main Street
 
 Anna: Right. Main Street. Narrow, busy, and a bit crooked.
 
-Ben: Crooked on purpose, in a way. This street was laid out in the early 1700s, and the man in charge was William Conolly. Around 1720 he set rules for the new houses. They needed chimneys and gables.
+Ben: It was planned, believe it or not. This street was laid out in the early 1700s, and the man in charge was William Conolly. Around 1720 he set rules for the new houses. They needed chimneys and gables.
 
 Anna: He wrote rules about chimneys.
 
-Ben: He did. He was Speaker of the Irish House of Commons, and he liked a tidy town.
+Ben: And gables.
 
-Anna: So I win. The town was built for the house.
+Anna: You say that like it helps.
 
-Ben: Not quite. The town came along with the estate. The house is the bigger story, and we'll walk to it.
+Ben: I think it's a good rule.
 
-Anna: Fine. What else is on this street?
+Anna: You'd have been his favorite neighbor. [chuckle]
 
-Ben: Beer. Arthur Guinness is tied to Celbridge. His father, Richard, came here in the 1720s to manage an estate, and he brewed beer for the workers.
+Ben: He was also Speaker of the Irish House of Commons, so he was used to telling people what to do.
 
-Anna: Arthur Guinness. Again?
+Anna: Was the whole town built for him, then?
 
-Ben: Again. He turns up in every Kildare town. [chuckle]
+Ben: It grew up along with his estate. The house is the bigger story, and we'll walk to it.
 
-Anna: Where was he born?
+Anna: First, the pub. There must be a beer story.
 
-Ben: Nobody agrees. One story says a house near this spot on Main Street. Another says the nearby Oakley Park estate. A third names a place just outside town. So we'll say Celbridge, and leave the exact door open.
+Ben: There's a very good one. Arthur Guinness is tied to Celbridge. His father, Richard, came here in the 1720s to manage an estate, and he brewed beer for the workers.
 
-Anna: A mystery pint.
+Anna: Beer from the boss. Where was Arthur born?
+
+Ben: Nobody agrees. One story says a house near this spot on Main Street. Another says the nearby Oakley Park estate. A third names a place just outside town.
+
+Anna: Three birthplaces. If he'd made bad beer, there'd be none.
+
+Ben: Everyone would be pointing at the next town.
+
+Anna: So which do you believe?
+
+Ben: I believe Celbridge. Past that, I'm not picking a fight outside a pub.
+
+Anna: Very wise.
 
 Ben: Look for his statue on the street. Then walk north, toward the gates, and keep the river on your right.
 
-Anna: Why do I feel I'm about to lose another bet?
-
-Ben: Because you always do.
+Anna: And look up at the chimneys. I can't stop now.
 
 ## Stop 2: Castletown parklands
 
 Anna: Okay. Gates, grass, and a very large house at the end of a very long lawn.
 
-Ben: Castletown House. It was built from 1722 for William Conolly, the chimney man.
+Ben: Castletown House. It was built from 1722 for William Conolly.
+
+Anna: The chimney man. How many did he give himself?
+
+Ben: I don't know. And now that's going to bother me all day.
 
 Anna: It's huge.
 
 Ben: It was meant to be. It's Palladian, which means it copies the calm, balanced style of an Italian architect named Palladio. Symmetry, columns, no fuss.
 
-Anna: A house that behaves itself.
+Anna: No fuss. Ben, it has its own horizon.
 
-Ben: Outside, yes. Conolly died in 1729, and his widow, Katherine, stayed on and threw famously generous parties.
+Ben: Calm fuss. Conolly died in 1729, and his widow, Katherine, stayed on and threw famously generous parties.
 
-Anna: Good for her.
+Anna: That's the invitation I want.
 
 Ben: She also had follies built. A folly is a building with no clear use, mostly there to look good. One is the Wonderful Barn, a tall, corkscrew tower with stairs spiralling up the outside. It dates from about 1743, though sources vary.
+
+Anna: Hold on. She called it wonderful herself?
+
+Ben: I can't tell you who named it. But have you seen it? It looks like somebody unscrewed a barn.
 
 Anna: What's it for?
 
 Ben: Grain, maybe. Or a view, maybe. Nobody is certain. A common story says the follies gave local people work in a hard year.
 
-Anna: So a useless tower that was actually useful.
+Anna: Oh. So the useless tower might have fed people.
 
-Ben: Possibly. That's the best kind.
+Ben: If the story's right, yes.
 
-Anna: Now, the lady with the garden.
+Anna: Then she can call it whatever she likes.
 
-Ben: Lady Louisa Conolly. She came to Castletown as a young bride around 1759, and she spent decades on the house and grounds. She redid the rooms, the staircase and the long gallery.
+Ben: The other name to know here is Lady Louisa Conolly. She came to Castletown as a young bride around 1759, and she spent decades on the house and grounds. She redid the rooms, the staircase and the long gallery.
 
-Anna: And the garden?
+Anna: Decades. I've painted one bathroom, and I still talk about it.
 
-Ben: She shaped views across the land. One line of sight looks toward her childhood home at Carton.
+Ben: You do. She did the outside as well. She shaped views across the land, and one line of sight looks toward her childhood home at Carton.
 
-Anna: Wait. Carton? Where we've been?
+Anna: So she moved away, and then she made sure she could look toward home.
 
-Ben: Same Carton. Two big houses, one long view.
+Ben: Yes.
 
 Anna: That's lovely, actually.
 
-Ben: Now, take a slow walk along the River Liffey. Look back at the house from the water, and notice how the trees were placed.
+Ben: It is. Let's leave that one alone.
 
-Anna: Stubbornness tally?
+Anna: Can we walk by the water?
 
-Ben: Lady Louisa, one. William Conolly, one for the chimneys.
+Ben: Please do. Take it slowly along the River Liffey. Look back at the house from there, and notice how the trees were placed.
 
-Anna: And me, none. [laugh]
+Anna: And when we're done looking?
 
-Ben: We'll get there. Walk back toward the town when you're ready.
+Ben: Walk back toward the town. There's another pub.
 
 ## Stop 3: Back on Main Street
 
@@ -128,21 +148,17 @@ Anna: So the house is the grand bit and the street is the real bit.
 
 Ben: That's a fair summary.
 
-Anna: Recap. A Speaker who made rules about chimneys.
+Anna: What will you remember?
 
-Ben: A brewing family with an uncertain birthplace.
+Ben: The view toward Carton. All that land, all that money, and she wanted to look toward home. You?
 
-Anna: A spiral tower nobody can explain.
+Anna: A barn that somebody unscrewed.
 
-Ben: And a lady who planned a view across the countryside.
+Ben: I walked into that.
 
-Anna: And I lost three bets.
+Anna: Thanks for walking with us, everyone. Mind the pavement, and stay warm.
 
-Ben: Four, if you count the first one.
-
-Anna: I'm not counting. Thanks for walking with us, everyone. Mind the pavement, and stay warm.
-
-Ben: And if you see a spiral tower, go and look.
+Ben: And if you count the chimneys at Castletown, please tell me. [laugh]
 
 ## Sources consulted (not for listening)
 
