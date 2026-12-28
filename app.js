@@ -188,6 +188,22 @@
   /* ---------- listened or not, for the "Podcasts for today" lists (Home and the day view) ---------- */
   // Heard to the end once, in any version. Playing it again does not undo that (see remember()).
   const isHeard = (e) => family(e).some((x) => { const pr = progress[x.id]; return !!pr && !!(pr.done || pr.heard); });
+  // For one you heard on another phone. The place you were at is kept, so "Mark as not listened" brings it back.
+  const heardWords = (e) => (isHeard(e) ? 'Mark as not listened' : 'Mark as listened');
+  let markedId = ''; // the open episode, if just marked: playing on or pausing must not put it back in "Pick up"
+  function toggleHeard(e) {
+    const was = isHeard(e);
+    if (ep && ep.id === e.id) markedId = was ? '' : e.id;
+    if (was) family(e).forEach((x) => {
+      const pr = progress[x.id]; if (!pr) return;
+      delete pr.done; delete pr.heard;
+      if (percent(x) >= 100) delete progress[x.id]; // played to the end: start afresh
+    });
+    else progress[e.id] = { ch: 0, u: 0, n: 0, ...progress[e.id], done: true, heard: true, t: Date.now() };
+    saveProgress(); updateHeardBtn(); renderLibrary();
+    showToast(was ? 'Marked as not listened.' : 'Marked as listened.');
+  }
+  function updateHeardBtn() { if (ep) $('heard-label').textContent = heardWords(ep); }
   // The icon and words that say so: play until you have listened, then a tick.
   function heardMark(e) {
     if (isHeard(e)) return { icon: 'check', words: 'Listened \u00b7 ' };
@@ -2024,6 +2040,7 @@
     };
     add('Play next', 'Plays right after the current episode ends.', () => enqueue(e.id, true));
     add('Add to queue', 'Plays after anything already queued.', () => enqueue(e.id, false));
+    add(heardWords(e), isHeard(e) ? 'Shows it as new to you again.' : 'For one you heard on another phone.', () => toggleHeard(e));
     add('Add to a playlist', 'Group episodes for a trip. Only on this phone.', () => openPlPick(e));
     if (e.user) {
       add('Delete from this phone', 'You added this one yourself. It is not on GitHub, so this deletes it for good.', () => removeUserEp(e), 'ghost wide danger');
@@ -2638,7 +2655,7 @@
       audioEl.removeAttribute('src'); audioEl.load(); loadedKey = '';
       if (curBlobUrl) { URL.revokeObjectURL(curBlobUrl); curBlobUrl = null; }
     }
-    $('ch-label').textContent = ch.label;
+    $('ch-label').textContent = ch.label; updateHeardBtn();
     $('report-btn').hidden = !relayReady(); $('walk-report').hidden = !relayReady();
     following = true; hideFollowPill(); syncFollowUi();
     drawHero();
@@ -2677,8 +2694,10 @@
     if (!ep) return;
     const t = Date.now(), was = progress[ep.id], heard = done || !!was && !!(was.done || was.heard);
     progress[ep.id] = done ? { ch: ep.chapters.length - 1, u: units.length, n: units.length, done: true, t } : { ch: chIdx, u: idx, n: units.length, t };
+    if (markedId === ep.id) progress[ep.id].done = true;
     if (heard) progress[ep.id].heard = true; // stays when you play it again
     saveProgress();
+    if (done) updateHeardBtn();
   }
 
   /* ---------- views and the mini player (playback carries on while you browse) ---------- */
@@ -2969,7 +2988,7 @@
     }
     if (queue.includes(found.id)) { queue = queue.filter((x) => x !== found.id); saveQueue(); updateQueueUi(); }
     if (playing) pause();
-    ep = found;
+    ep = found; markedId = '';
     const pr = progress[ep.id];
     const forced = opts.ch != null && ep.chapters[Math.min(opts.ch, ep.chapters.length - 1)] ? Math.min(opts.ch, ep.chapters.length - 1) : null;
     const ch = forced != null ? forced : pr && !pr.done && ep.chapters[pr.ch] ? pr.ch : 0;
@@ -3275,6 +3294,7 @@
     // The trip planner (trips.js) uses these; it loads after this file.
     window.TP = { centreOf: placeCentre, formatOf: fmtOf, isPrimary, $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, relayUrl: () => relay().url, say, stopSay, speakBtn, highlight, heardMark, hideHeard, episodes: () => library, stopsOf, refreshLibrary: () => loadLibrary().then(renderLibrary) };
     window.addEventListener('tp-trips', () => { if (view === 'home') renderLibrary(); }); // a trip changed: Home lists its episodes first
+    $('heard-btn').addEventListener('click', () => { if (ep) toggleHeard(ep); });
     wire(); buildSpeedButtons(); bindMediaKeys();
     if (synth) {
       loadVoices();
