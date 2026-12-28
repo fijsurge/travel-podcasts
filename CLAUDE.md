@@ -28,7 +28,8 @@ to a shipped file, so phones pick up the new version.
   these colours for anything else, and always show the kind in words nearby. Visited is a green tick; skipped keeps its own icon, in
   grey with a dashed edge, on the map and in the squares.
 - A reserved meal is a Meal labelled "Booked" (`fixed`), not a Booking. Bookings are shows, tours and tickets.
-- **The day view shows one stop at a time:** map, then the next stop with Directions and Visited, then the whole day as short rows.
+- **The day view shows one stop at a time:** map, then the next stop with Directions and Visited, then (today only)
+  what to wear, the podcasts, and the whole day as short rows.
   In the list each row has one button: Visited, then Rate it (up to today). Any other
   new action on a stop goes in its sheet (`openStopActs`), a new trip job in "Calendar, slides and more", not on the page.
 - Tapping a stop's icon changes its type (`openKind`).

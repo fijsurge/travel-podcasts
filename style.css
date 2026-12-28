@@ -945,6 +945,10 @@ html .day-panel .dp-time, html .so-head .dp-time { line-height: 1.2; }
 .so-grid .btn-sm[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .dp-acts .dp-more { flex: 0 0 50px; padding: 0; }
 .day-rest { padding-top: 10px; }
+.day-wear { display: grid; gap: 10px; padding-top: 10px; }
+.day-wear[hidden] { display: none; }
+.day-wear p { margin: 0; overflow-wrap: anywhere; }
+.day-wear .view-h { flex: 1; margin: 0; }
 .day-rest .say-row .view-h { flex: 1; margin: 0; }
 .visited-fold { width: 100%; min-height: 48px; border: 0; border-radius: 14px; background: color-mix(in srgb, var(--st-ready) 18%, var(--surface)); font-weight: 650; }
 .day-rows { gap: 8px; }

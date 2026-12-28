@@ -1957,8 +1957,75 @@
     wearFor(days).forEach((x) => box.append(labelLine(x.icon, x.text)));
     if (Date.now() - f.at > WX_FRESH) say('Saved ' + dayLabel(iso(new Date(f.at)), { weekday: 'long' }) + '. It updates when you are online.');
     else if (first > addDays(todayISO(), 6)) say('This may change. Look again the day before.');
+    box.append(meteoLine());
+  }
+  function meteoLine() {
     const by = mk('p', 'fine'), a = mk('a', '', 'Open-Meteo'); a.href = 'https://open-meteo.com/'; a.target = '_blank'; a.rel = 'noopener';
-    by.append('Forecast from ', a, '.'); box.append(by);
+    by.append('Forecast from ', a, '.'); return by;
+  }
+  /* What to wear today, on the Today page: the hours still to come, near today's stops (else the town you sleep in). */
+  const WEAR_FRESH = 36e5, WEAR_FROM = 7, WEAR_TO = 22; // nobody dresses for 3 AM
+  let wearFailed = 0, wearBusy = '';
+  const wearHours = (w) => { const from = Math.max(WEAR_FROM, Math.floor(nowMin() / 60)); return w.hours.filter((x) => x.date === todayISO() && x.h >= from && x.h <= WEAR_TO); };
+  function wearPlace(trip, di) { // a rounded place, or null when no stop today has a pin
+    const pins = trip.days[di].stops.filter(hasLoc), out = pins.filter((s) => s.kind !== 'travel'), use = out.length ? out : pins;
+    if (!use.length) return null;
+    const mid = (k) => +use.map((s) => s[k]).sort((a, b) => a - b)[Math.floor(use.length / 2)].toFixed(1);
+    return { lat: mid('lat'), lon: mid('lon') };
+  }
+  async function fetchWear(trip, di, key) {
+    const stay = trip.days[di].stay, at = wearPlace(trip, di) || (stay ? await townAt(trip, { day: di, n: 1, name: stay }) : null);
+    if (!at) throw new Error('no place');
+    const d = (await getJson('https://api.open-meteo.com/v1/forecast?latitude=' + at.lat.toFixed(1) + '&longitude=' + at.lon.toFixed(1) +
+      '&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,snowfall,wind_speed_10m,uv_index&timezone=auto&forecast_days=2')).hourly;
+    const hours = d.time.map((t, i) => ({ date: t.slice(0, 10), h: +t.slice(11, 13), t: num(d.temperature_2m[i]), feel: num(d.apparent_temperature[i]), rain: num(d.precipitation_probability[i]), mm: num(d.precipitation[i]) || 0, snow: num(d.snowfall[i]) || 0, wind: num(d.wind_speed_10m[i]) || 0, uv: num(d.uv_index[i]) || 0 })).filter((x) => x.t != null);
+    store.set('tp.wear', { key, at: Date.now(), hours });
+  }
+  // What to put on for these hours: [{ icon, text }], the weather first. It goes by how warm it feels, not the thermometer.
+  function wearNow(hours) {
+    const out = [], add = (icon, text) => out.push({ icon, text }), all = (k) => hours.map((x) => (x[k] == null ? x.t : x[k]));
+    const lo = Math.min(...all('feel')), hi = Math.max(...all('feel')), cold = Math.min(...all('t')), warm = Math.max(...all('t'));
+    const snow = hours.reduce((n, x) => n + x.snow, 0) >= 1;
+    const wet = hours.filter((x) => x.mm >= 0.1 && (x.rain == null || x.rain >= 50)), maybe = !wet.length && hours.some((x) => x.rain >= 30);
+    const range = degrees(cold) === degrees(warm) ? degrees(warm) : degrees(cold) + ' to ' + degrees(warm);
+    add('cloud-sun', 'Weather: ' + range + '\u00b0F' + (snow ? ', with snow' : wet.length ? ', with rain' : maybe ? ', maybe some rain' : ', dry'));
+    if (hi <= 7) add('thermometer', 'Warm coat: wear a hat and gloves too');
+    else if (hi <= 15) add('thermometer', 'Warm layers: it stays cool');
+    else if (hi < 24) add('shirt', lo <= 12 ? 'One warm layer: it is cool at times' : 'Light layers: it stays mild');
+    else { add('shirt', 'Light clothes: it gets warm'); if (lo <= 14) add('thermometer', 'One warm layer: it is cool at times'); }
+    if (snow) add('snowflake', 'Warm boots: snow is likely');
+    else if (wet.length) {
+      const a = wet[0].h, b = wet[wet.length - 1].h + 1;
+      add('umbrella', 'Rain coat: rain is likely ' + (wet.length > 3 && wet.length >= hours.length * 0.7 ? 'most of the day' : a === hours[0].h ? 'until ' + clock(b * 60) : 'from ' + clock(a * 60) + ' to ' + clock(b * 60)));
+    } else if (maybe) add('umbrella', 'Umbrella: it might rain');
+    if (hours.some((x) => x.uv >= 6)) add('sun', 'Sun cream: the sun is strong');
+    if (hours.some((x) => x.wind >= 50)) add('wind', 'Windproof coat: the wind is strong');
+    return out;
+  }
+  // Fills box from the saved forecast at once, and asks for a new one when that is over an hour old. Called on every redraw.
+  function drawWear(box, trip, di) {
+    const day = trip.days[di], at = wearPlace(trip, di), key = at ? at.lat + ',' + at.lon : day.stay ? day.stay.toLowerCase() + '|' + trip.id : '';
+    const saved = store.get('tp.wear', null), w = saved && saved.key === key ? saved : null, hours = w ? wearHours(w) : [];
+    const old = !w || Date.now() - w.at > WEAR_FRESH, late = nowMin() >= (WEAR_TO + 1) * 60;
+    box.hidden = !key || late;
+    if (box.hidden) return;
+    const ask = old && T.online() && Date.now() - wearFailed > 6e4;
+    if (ask && wearBusy !== key) {
+      wearBusy = key;
+      fetchWear(trip, di, key).catch(() => { wearFailed = Date.now(); }).then(() => { if (wearBusy === key) wearBusy = ''; if (box.isConnected) drawWear(box, trip, di); });
+    }
+    const lines = hours.length ? wearNow(hours) : [];
+    const note = lines.length ? (old && !ask ? 'Saved at ' + clock(new Date(w.at).getHours() * 60 + new Date(w.at).getMinutes()) + '. It updates when you are online.' : '')
+      : ask ? 'Looking at the forecast\u2026' : T.online() ? 'No forecast just now. Try again later.' : 'You are offline. The forecast shows when you are back online.';
+    const sig = asText([lines, note]);
+    if (box.dataset.sig === sig) return; // nothing new: leave it alone, it may be being read
+    box.dataset.sig = sig; box.textContent = '';
+    const head = mk('div', 'say-row'); head.append(mk('h2', 'view-h', 'What to wear today'));
+    if (lines.length) head.append(T.speakBtn(() => 'What to wear today. ' + lines.map((x) => x.text.replace('\u00b0F', ' degrees') + '.').join(' '), 'Read what to wear aloud'));
+    box.append(head);
+    lines.forEach((x) => box.append(labelLine(window.TPUI.ico(x.icon), x.text)));
+    if (note) box.append(mk('p', 'fine', note));
+    if (lines.length) box.append(meteoLine());
   }
   // Every tick is saved at once. The trip is looked up each time, as a sync may have replaced it.
   function setPack(change) {
@@ -2192,12 +2259,13 @@
     lineRow.append(line, btn('ghost small', 'Find a stop', () => openFind(trip)));
     const mapBox = mk('div', 'day-map'); mapBox.setAttribute('role', 'application'); mapBox.setAttribute('aria-label', 'Map of the day');
     const panel = mk('section', 'day-panel'); panel.setAttribute('aria-label', 'The stop shown');
-    const rest = mk('div', 'day-rest');
+    const rest = mk('div', 'day-rest'), wear = isToday ? mk('section', 'day-wear') : null;
+    if (wear) wear.setAttribute('aria-label', 'What to wear today');
     const at = whereWords(trip, di);
     if (at) { const b = btn('ghost small day-where', at, () => { location.hash = '#/trip/' + encodeURIComponent(trip.id); }, at + '. See the whole trip'); b.dataset.icon = 'route'; top.append(b); }
     top.append(lineRow, mapBox, panel);
     const pack = packOnDay(trip, di); if (pack) box.append(pack);
-    box.append(top, rest);
+    box.append(top, ...(wear ? [wear] : []), rest);
     const shown = () => day.stops.find((s) => s.id === cur.pick) || todo(day)[0] || null;
     const draw = () => {
       const done = day.stops.filter((s) => s.status === 'done').length;
@@ -2206,6 +2274,7 @@
       const plan = new Map(schedule(todo(day), restFrom(trip, di), lastDone(day)).map((r) => [r.s.id, r]));
       const pick = (s) => { cur.pick = s.id; draw(); const t = panel.querySelector('.strip [aria-pressed="true"]'); if (t) t.focus({ preventScroll: true }); window.scrollTo({ top: 0 }); };
       drawPanel(panel, trip, di, shown(), plan, pick);
+      if (wear) drawWear(wear, trip, di);
       drawRest(rest, trip, di, plan, draw);
       if (maps.day && maps.day.tpShow) maps.day.tpShow((shown() || {}).id);
       return pick;
@@ -4137,5 +4206,5 @@
   // Photos whose stop is gone from every trip (and from Recently deleted) are cleared after a while.
   setTimeout(() => P.sweep([...trips, ...binList().map((x) => x.trip)].flatMap((t) => (t.days || []).flatMap((d) => (d.stops || []).map((s) => s.id)))).catch(() => {}), 15000);
 
-  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, syncSoon, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, checkPins, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitDays, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan, wearFor, guessStays } };
+  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, syncSoon, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, checkPins, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitDays, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan, wearFor, wearNow, guessStays } };
 })();
