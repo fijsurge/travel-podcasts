@@ -157,6 +157,11 @@ body.v-player main { padding-bottom: 28px; }
   display: grid; grid-template-columns: 76px 1fr; gap: 14px; align-items: center; text-align: left;
   width: 100%; padding: 12px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line);
 }
+.cont-card.marked { grid-template-columns: 76px minmax(0, 1fr) auto; } /* play, or a tick once listened to */
+.cont-card.marked > svg.ico { width: 1.75rem; height: 1.75rem; }
+.cont-card.heard > svg.ico, .day-eps .opt.heard > svg.ico { color: var(--muted); }
+.heard-toggle { margin-top: 10px; justify-self: start; }
+.day-eps .heard-toggle, .day-eps .fine { margin: 0; }
 .cont-card .cover { width: 76px; }
 .cont-card .c-title { font: 700 1.1rem/1.25 var(--sans); }
 .cont-card .c-sub { color: var(--muted); font-size: .95rem; margin-top: 2px; }

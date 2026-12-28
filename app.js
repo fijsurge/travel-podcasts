@@ -185,6 +185,30 @@
     return Math.round(((epWords(ep, pr.ch) + chWords * frac) / total) * 100);
   }
 
+  /* ---------- listened or not, for the "Podcasts for today" lists (Home and the day view) ---------- */
+  // Heard to the end once, in any version. Playing it again does not undo that (see remember()).
+  const isHeard = (e) => family(e).some((x) => { const pr = progress[x.id]; return !!pr && !!(pr.done || pr.heard); });
+  // The icon and words that say so: play until you have listened, then a tick.
+  function heardMark(e) {
+    if (isHeard(e)) return { icon: 'check', words: 'Listened \u00b7 ' };
+    const pct = percent(e);
+    return { icon: 'play', words: pct > 0 ? pct + '% heard \u00b7 ' : '' };
+  }
+  // Splits a list into what to show and the button under it. One choice on this phone for every such list.
+  // draw() redraws the list inside box. Nothing is added until something has been listened to.
+  function hideHeard(list, box, draw) {
+    const n = list.filter((x) => isHeard(x.ep)).length, off = store.get('tp.hideHeard', false) === true;
+    if (!n) return { show: list, foot: [] };
+    const b = mk('button', 'btn-sm ghost heard-toggle', off ? `Show ${n} listened podcast${n === 1 ? '' : 's'}` : 'Hide listened podcasts');
+    b.type = 'button';
+    b.addEventListener('click', () => {
+      store.set('tp.hideHeard', !off); draw();
+      const again = box.querySelector('.heard-toggle'); if (again) again.focus({ preventScroll: true });
+    });
+    const show = off ? list.filter((x) => !isHeard(x.ep)) : list;
+    return { show, foot: show.length ? [b] : [mk('p', 'fine', 'You have listened to all of these.'), b] };
+  }
+
   /* ---------- offline audio (Cache API; the service worker serves it, including seeking) ---------- */
   const AUDIO_CACHE = 'tp-audio-v1';
   let offlineKeys = new Set();
@@ -1337,15 +1361,17 @@
     const sec = mk('section', 'shelf', '');
     sec.append(mk('h2', '', f.title));
     const list = mk('div', 'cont', '');
-    eps.forEach(({ ep: x, words }) => {
-      const c = mk('button', 'cont-card', ''); c.type = 'button';
+    const { show, foot } = hideHeard(eps, box, renderLibrary);
+    show.forEach(({ ep: x, words }) => {
+      const m = heardMark(x), c = mk('button', 'cont-card marked' + (m.icon === 'check' ? ' heard' : ''), ''); c.type = 'button';
       const s = mk('span', '', '');
-      s.append(mk('span', 'c-title', x.title), mk('div', 'c-sub', `${x.minutes} min \u00b7 ${words}`));
-      c.append(coverEl(x), s);
+      s.append(mk('span', 'c-title', x.title), mk('div', 'c-sub', `${m.words}${x.minutes} min \u00b7 ${words}`));
+      c.append(coverEl(x), s, window.TPUI.ico(m.icon));
       c.addEventListener('click', () => { location.hash = '#/e/' + encodeURIComponent(x.id); });
       list.append(c);
     });
-    sec.append(list);
+    if (show.length) sec.append(list);
+    sec.append(...foot);
     box.append(sec);
   }
 
@@ -1422,7 +1448,6 @@
     }
     const go = mk('button', 'primary', nowPlaying ? 'Open player' : pct > 0 && pct < 100 ? 'Resume' : pct >= 100 ? 'Listen again' : 'Listen');
     go.addEventListener('click', () => {
-      if (pct >= 100 && !nowPlaying) { delete progress[e.id]; saveProgress(); }
       location.hash = '#/e/' + encodeURIComponent(e.id);
     });
     actions.append(go);
@@ -2650,8 +2675,9 @@
 
   function remember(done) {
     if (!ep) return;
-    const t = Date.now();
+    const t = Date.now(), was = progress[ep.id], heard = done || !!was && !!(was.done || was.heard);
     progress[ep.id] = done ? { ch: ep.chapters.length - 1, u: units.length, n: units.length, done: true, t } : { ch: chIdx, u: idx, n: units.length, t };
+    if (heard) progress[ep.id].heard = true; // stays when you play it again
     saveProgress();
   }
 
@@ -3247,7 +3273,7 @@
   /* ---------- start up ---------- */
   async function init() {
     // The trip planner (trips.js) uses these; it loads after this file.
-    window.TP = { centreOf: placeCentre, formatOf: fmtOf, isPrimary, $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, relayUrl: () => relay().url, say, stopSay, speakBtn, highlight, episodes: () => library, stopsOf, refreshLibrary: () => loadLibrary().then(renderLibrary) };
+    window.TP = { centreOf: placeCentre, formatOf: fmtOf, isPrimary, $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, relayUrl: () => relay().url, say, stopSay, speakBtn, highlight, heardMark, hideHeard, episodes: () => library, stopsOf, refreshLibrary: () => loadLibrary().then(renderLibrary) };
     window.addEventListener('tp-trips', () => { if (view === 'home') renderLibrary(); }); // a trip changed: Home lists its episodes first
     wire(); buildSpeedButtons(); bindMediaKeys();
     if (synth) {

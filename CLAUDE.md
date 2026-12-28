@@ -71,6 +71,8 @@ must not require much typing. Treat these as requirements, not polish.
      (instructions at the top of that script). Icons are Lucide (https://lucide.dev/icons), nothing else.
 - **Play, pause and next-track symbols are only for audio.** Skipping a stop is `redo-dot` (an arrow hopping over a dot),
   never `skip-forward`: that looks like it plays an episode.
+- **In the podcast lists (Home, the day view, "Episodes for this trip"), play means not finished, `check` with the word
+  "Listened" means finished** (`heardMark()` in app.js). They get this from `TP.heardMark`, never their own icon.
 - Buttons that are values to choose from (stop numbers, speeds, dates) show the value, not an icon.
 - Same action, same icon, everywhere (Delete is always `trash-2`, Edit always `pencil`, Close/Cancel always `x`).
 - Icon-only buttons (`✕`, `⋯`, arrows) must have an `aria-label`. Content rows and cards that open something

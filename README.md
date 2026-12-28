@@ -44,6 +44,8 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Your trip on Home:** the trip you are on, or the next one, is at the top, one tap from **Today's plan**.
 - **Podcasts for today:** on the day and at the top of Home, the episodes that go with today's stops. Before a trip,
   Home shows the next trip's. Everywhere else the newest episodes come first (`added:` in the episode file).
+  A play icon means you have not finished it; a tick and "Listened" means you have. **Hide listened podcasts** (below the
+  list) hides those, on this phone, on Home and on the day. **Show** brings them back.
 - **Change plans:** running late, skip the next stop, do another stop first, or add one.
 - **Find a stop** (on a day and on the trip page): search the whole trip by name or type, or show the closest stops
   (worked out on the phone). It says which day each one is on; **Do it today** makes it the next stop.
