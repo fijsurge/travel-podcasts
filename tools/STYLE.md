@@ -19,6 +19,12 @@ This file is the full rule. If a shorter summary elsewhere (a skill, an old epis
 - Mock outrage, understatement and deadpan work well. Sarcasm about people is out.
 - When the subject is a tragedy (war, victims, atrocities), drop the jokes completely and talk plainly. Humor never comes at the expense of accuracy or of victims.
 
+### A conversation, not a script
+- **They interrupt.** End a turn with a dash and the next host really does start talking over it: `Ben: They needed chimneys, and gables, and—` then `Anna: Sorry, he made rules about chimneys?` Two to four a chapter, both ways round. Never cut off a fact the listener needs, a direction, or a serious part.
+- **They wander.** One small tangent a chapter, three to six short turns, set off by something just said. Then somebody drags it back: "Anyway. Conolly." Tangents are about the hosts' own small lives and opinions, never invented facts about the place.
+- **They are untidy.** "Well, I mean." "Sorry, go on." "Where was I?" Changing their mind halfway, finishing each other's sentences, answering a question with a question. A little goes a long way.
+- **Avoid the interview pattern** (Anna asks, Ben explains, Anna quips, repeat). Ben asks things too, and Anna sometimes knows the answer.
+
 ### Worn out: do not use
 - Anna's bets, in any form: "I bet", "I win", "I lose", "you owe me", predictions that get scored.
 - Tallies and counts kept through an episode, such as the "stubbornness tally".
@@ -43,5 +49,5 @@ Better: "He wrote rules about chimneys." / "And gables." / "You say that like it
 ## For the voices
 - Years as numerals, except three-digit years, which are spelled out ("nine seventy-seven").
 - No parentheses, no stage directions, no long lists of names. Hard names go in tools/pronunciations.json.
-- Ellipses and dashes sparingly: they become pauses.
+- Ellipses sparingly: they become pauses. A dash goes only at the very end of a turn, where it means "interrupted".
 - Short punchlines get their own turn, so the voice can leave a beat before them.

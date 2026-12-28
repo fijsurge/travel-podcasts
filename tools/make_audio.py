@@ -31,6 +31,8 @@ import build  # noqa: E402  (shared parsing and chapter hashes)
 ROOT = build.ROOT
 AUDIO = ROOT / "audio"
 SENTENCE_GAP = 0.30  # seconds of silence between sentences
+OVERLAP = 0.22       # seconds two hosts talk at once when a turn is cut off (it ends in a dash)
+LAUGH_TAKES = 3      # Chatterbox performs a laugh differently every time, so laugh lines get several takes
 TURN_GAP = 0.70      # seconds between paragraphs in a single-narrator episode
 MP3_BITRATE = "48k"
 
@@ -118,6 +120,9 @@ HUNDREDS = re.compile(r"(?<![\d.$€£])\b([1-9])00s\b")
 TAG = re.compile(r"\s*\[(?:laugh|chuckle|sigh|cough|gasp|groan|sniff|shush|clear throat)\]\s*", re.I)
 
 
+LAUGH = re.compile(r"\[(?:laugh|chuckle)\]", re.I)
+
+
 def strip_tags(text):
     return re.sub(r"\s{2,}", " ", TAG.sub(" ", text)).strip()
 
@@ -160,11 +165,18 @@ def para_words(ch, speakers):
     return out
 
 
+def cut_off(text):
+    """A turn that ends in a dash is interrupted by the next host."""
+    return strip_tags(text).endswith(("\u2014", "\u2013"))
+
+
 def turn_gap(speakers, prev_unit, unit, words):
     """Pause before a new paragraph. Single narrators keep a steady pause; hosts get a conversational rhythm:
     quick back-and-forth around short reactions, a beat after a question, a fuller pause otherwise."""
     if not speakers:
         return TURN_GAP
+    if cut_off(prev_unit["text"]):
+        return -OVERLAP      # interrupted: the next host starts before this one has finished
     if words[unit["p"]] <= 4:
         return 0.18          # a short reaction ("Right." "Ha.")
     if words[prev_unit["p"]] <= 4:
@@ -238,16 +250,16 @@ def ref_path(speaker):
     return ROOT / "refs" / ((speaker or "narrator").lower() + ".wav")
 
 
-def tidy(samples, sr, text):
+def tidy(samples, sr, text, extra=0.0):
     """Chatterbox can leave silence around a sentence, and very short lines sometimes trail off into noise.
-    Trim the silence and cap the length to what the words could plausibly take, so pacing stays ours."""
+    Trim the silence and cap the length to what the words could plausibly take (plus `extra` for a laugh), so pacing stays ours."""
     import numpy as np
     a = np.abs(samples)
     loud = np.where(a > max(0.012, float(a.max()) * 0.02))[0]
     if len(loud):
         pad = int(sr * 0.04)
         samples = samples[max(0, loud[0] - pad): loud[-1] + pad]
-    cap = int(sr * max(1.6, 0.8 + 0.62 * len(text.split())))
+    cap = int(sr * (max(1.6, 0.8 + 0.62 * len(text.split())) + extra))
     if len(samples) > cap:
         samples = samples[:cap].copy()
         fade = int(sr * 0.12)
@@ -266,9 +278,13 @@ def chatterbox_engine(ep):
         ref = ref_path(speaker)
         if not ref.exists():
             sys.exit(f"missing reference voice {ref.relative_to(ROOT)} (run: make_audio.py refs)")
-        wav = model.generate(prepare(text, PRON, keep_tags=True), audio_prompt_path=str(ref))
-        samples = wav.squeeze().detach().cpu().numpy().astype("float32")
-        return tidy(samples, model.sr, strip_tags(text)), model.sr
+        laugh = LAUGH.search(text)
+        takes = []
+        for _ in range(LAUGH_TAKES if laugh else 1):
+            wav = model.generate(prepare(text, PRON, keep_tags=True), audio_prompt_path=str(ref))
+            samples = wav.squeeze().detach().cpu().numpy().astype("float32")
+            takes.append(tidy(samples, model.sr, strip_tags(text), extra=1.5 if laugh else 0.0))
+        return max(takes, key=len), model.sr  # the words are the same, so the longest take has the fullest laugh
 
     return say
 
@@ -293,14 +309,21 @@ def cmd_chapter(args):
     words = para_words(ch, ep["speakers"])
     for i, u in enumerate(units):
         samples, sr = say(u["text"], u["speaker"])
-        gap = 0.0
+        gap, body = 0.0, samples
         if i:
             gap = turn_gap(ep["speakers"], units[i - 1], u, words) if u["p"] != prev_p else SENTENCE_GAP
-            pieces.append(np.zeros(int(sr * gap), dtype=np.float32))
-            t += gap
+            if gap < 0:  # an interruption: this turn starts over the end of the last one
+                n = min(int(-sr * gap), len(pieces[-1]), len(samples))
+                over = pieces[-1][-n:] * np.linspace(1.0, 0.3, n, dtype=np.float32) + samples[:n]
+                pieces[-1] = np.concatenate([pieces[-1][:-n], np.clip(over, -1.0, 1.0)])
+                t -= n / sr
+                body = samples[n:]
+            else:
+                pieces.append(np.zeros(int(sr * gap), dtype=np.float32))
+                t += gap
         dur = len(samples) / sr
         timings.append({"p": u["p"], "speaker": u["speaker"], "text": strip_tags(u["text"]), "t": round(t, 2)})
-        pieces.append(samples)
+        pieces.append(body)
         t += dur
         prev_p = u["p"]
         if i % 10 == 0:

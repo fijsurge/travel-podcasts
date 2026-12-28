@@ -28,55 +28,71 @@ Ben: And I'm Ben. A town with one long street and one very big house.
 
 Anna: How big?
 
-Ben: Big enough that it was once the biggest private house in Ireland.
+Ben: Well, it was once the biggest private house in Ireland, so—
 
-Anna: And we're starting at the house?
+Anna: So we're starting there.
 
 Ben: We're starting at a pub.
 
-Anna: I knew I liked this walk.
+Anna: Oh, even better.
 
 ## Stop 1: Main Street
 
 Anna: Right. Main Street. Narrow, busy, and a bit crooked.
 
-Ben: It was planned, believe it or not. This street was laid out in the early 1700s, and the man in charge was William Conolly. Around 1720 he set rules for the new houses. They needed chimneys and gables.
+Ben: And planned, believe it or not. It was laid out in the early 1700s, and the man in charge was William Conolly. Around 1720 he set rules for the new houses. They needed chimneys, and gables, and—
 
-Anna: He wrote rules about chimneys.
+Anna: Sorry, he made rules about chimneys?
 
 Ben: And gables.
 
 Anna: You say that like it helps.
 
-Ben: I think it's a good rule.
+Ben: Well, I mean, it's a good rule. My street could do with one. There's a man three doors down who's got a—
 
-Anna: You'd have been his favorite neighbor. [chuckle]
+Anna: Is this the hot tub again?
 
-Ben: He was also Speaker of the Irish House of Commons, so he was used to telling people what to do.
+Ben: It's on the roof, Anna.
 
-Anna: Was the whole town built for him, then?
+Anna: Okay. That does need a rule. [laugh]
 
-Ben: It grew up along with his estate. The house is the bigger story, and we'll walk to it.
+Ben: Thank you. Anyway. Conolly. He was also Speaker of the Irish House of Commons, so he was used to—
 
-Anna: First, the pub. There must be a beer story.
+Anna: Bossing people about.
 
-Ben: There's a very good one. Arthur Guinness is tied to Celbridge. His father, Richard, came here in the 1720s to manage an estate, and he brewed beer for the workers.
+Ben: I was going to say public service.
 
-Anna: Beer from the boss. Where was Arthur born?
+Anna: Were you?
 
-Ben: Nobody agrees. One story says a house near this spot on Main Street. Another says the nearby Oakley Park estate. A third names a place just outside town.
+Ben: No.
 
-Anna: Three birthplaces. If he'd made bad beer, there'd be none.
+Anna: So is the whole town his, then?
 
-Ben: Everyone would be pointing at the next town.
+Ben: It grew up along with his estate. The house is the bigger story, and we'll walk to it. But first, you'll like this. Arthur Guinness.
 
-Anna: So which do you believe?
+Anna: From here?
 
-Ben: I believe Celbridge. Past that, I'm not picking a fight outside a pub.
+Ben: From around here. His father, Richard, came to Celbridge in the 1720s to manage an estate, and he brewed beer for the workers.
 
-Anna: Very wise.
+Anna: Hang on. Your boss makes you beer? I got a mug once. It had somebody else's name on it.
 
-Ben: Look for his statue on the street. Then walk north, toward the gates, and keep the river on your right.
+Ben: Did you keep it?
+
+Anna: I still use it. I'm Gary on Mondays. [chuckle]
+
+Ben: Where was I?
+
+Anna: Beer. Baby Arthur. Which house?
+
+Ben: Ah. Nobody agrees. One story says a house near this spot on Main Street. Another says the nearby Oakley Park estate. A third names a place just outside town.
+
+Anna: So everybody wants him.
+
+Ben: Wouldn't you? I'd put up a sign.
+
+Anna: You'd put up a sign with footnotes.
+
+Ben: Small ones. Now, look for his statue on the street. Then walk north, toward the gates, and keep the river on your right.
 
 Anna: And look up at the chimneys. I can't stop now.
 
@@ -90,37 +106,53 @@ Anna: The chimney man. How many did he give himself?
 
 Ben: I don't know. And now that's going to bother me all day.
 
-Anna: It's huge.
+Anna: Go on, what am I looking at? It's very, sort of, even.
 
-Ben: It was meant to be. It's Palladian, which means it copies the calm, balanced style of an Italian architect named Palladio. Symmetry, columns, no fuss.
+Ben: That's a good word for it. It's Palladian. It copies the calm, balanced style of an Italian architect named Palladio. Symmetry, columns, no fuss, just—
 
-Anna: No fuss. Ben, it has its own horizon.
+Anna: No fuss? Ben, it has its own horizon.
 
-Ben: Calm fuss. Conolly died in 1729, and his widow, Katherine, stayed on and threw famously generous parties.
+Ben: Calm fuss.
 
-Anna: That's the invitation I want.
+Anna: Imagine the hoovering.
 
-Ben: She also had follies built. A folly is a building with no clear use, mostly there to look good. One is the Wonderful Barn, a tall, corkscrew tower with stairs spiralling up the outside. It dates from about 1743, though sources vary.
+Ben: Imagine the parties. Conolly died in 1729, and his widow, Katherine, stayed on, and she was famous for them. Very generous ones.
 
-Anna: Hold on. She called it wonderful herself?
+Anna: Oh, I'd have been there every week.
 
-Ben: I can't tell you who named it. But have you seen it? It looks like somebody unscrewed a barn.
+Ben: You leave parties at nine.
+
+Anna: I leave your parties at nine.
+
+Ben: That's fair. So, Katherine. She also had follies built. A folly is a building with no clear use, mostly there to look good. One is the Wonderful Barn, a tall, corkscrew tower with stairs spiralling up the outside. It dates from about 1743, though sources vary.
+
+Anna: I've seen a picture of that. It looks like somebody unscrewed a barn.
+
+Ben: That's exactly what it looks like. I've been trying to describe it for years.
 
 Anna: What's it for?
 
-Ben: Grain, maybe. Or a view, maybe. Nobody is certain. A common story says the follies gave local people work in a hard year.
+Ben: Grain, maybe. Or a view, maybe. Nobody is certain. But a common story says the follies gave local people work in a hard year.
 
 Anna: Oh. So the useless tower might have fed people.
 
 Ben: If the story's right, yes.
 
-Anna: Then she can call it whatever she likes.
+Anna: Huh. I was all ready to be rude about it.
 
-Ben: The other name to know here is Lady Louisa Conolly. She came to Castletown as a young bride around 1759, and she spent decades on the house and grounds. She redid the rooms, the staircase and the long gallery.
+Ben: The other name to know here is Lady Louisa Conolly. She came to Castletown as a young bride around 1759, and she spent decades on the house and grounds. She redid the rooms, the staircase, the long gallery—
 
-Anna: Decades. I've painted one bathroom, and I still talk about it.
+Anna: Decades? I painted one bathroom, and I'm still talking about it.
 
-Ben: You do. She did the outside as well. She shaped views across the land, and one line of sight looks toward her childhood home at Carton.
+Ben: You are. What was the color again?
+
+Anna: Oyster.
+
+Ben: It's gray.
+
+Anna: It's oyster. Go on. Louisa.
+
+Ben: She did the outside as well. She shaped views across the land, and one line of sight looks toward her childhood home at Carton.
 
 Anna: So she moved away, and then she made sure she could look toward home.
 
@@ -128,37 +160,43 @@ Ben: Yes.
 
 Anna: That's lovely, actually.
 
-Ben: It is. Let's leave that one alone.
+Ben: It is.
 
-Anna: Can we walk by the water?
+Anna: Can we walk by the water for a bit?
 
-Ben: Please do. Take it slowly along the River Liffey. Look back at the house from there, and notice how the trees were placed.
+Ben: Please do. Take it slowly along the River Liffey. Look back at the house from there, and notice how the trees were placed. Then walk back toward the town when you're ready.
 
-Anna: And when we're done looking?
+Anna: There's another pub, isn't there?
 
-Ben: Walk back toward the town. There's another pub.
+Ben: There's another pub.
 
 ## Stop 3: Back on Main Street
 
 Anna: We're back among the shopfronts, and it's getting dark. The windows look warm.
 
-Ben: A good place to stop. Main Street is where the town meets, and it's where people have gathered for three hundred years.
+Ben: It's a good place to stop. People have gathered on this street for three hundred years, and most of them—
 
-Anna: So the house is the grand bit and the street is the real bit.
+Anna: Wanted to sit down.
 
-Ben: That's a fair summary.
+Ben: I was going to say that, actually.
 
-Anna: What will you remember?
+Anna: So the house is the grand bit, and this is the real bit.
 
-Ben: The view toward Carton. All that land, all that money, and she wanted to look toward home. You?
+Ben: I like that. What will you remember?
 
-Anna: A barn that somebody unscrewed.
+Anna: The barn. You?
 
-Ben: I walked into that.
+Ben: The view toward Carton. All that land, all that money, and she wanted to look toward home.
 
-Anna: Thanks for walking with us, everyone. Mind the pavement, and stay warm.
+Anna: That's much better than mine. Can I change my answer?
 
-Ben: And if you count the chimneys at Castletown, please tell me. [laugh]
+Ben: No. You're the barn.
+
+Anna: Fine. Thanks for walking with us, everyone. Mind the pavement, and stay warm.
+
+Ben: And if you count the chimneys at Castletown—
+
+Anna: He really does want to know. [laugh]
 
 ## Sources consulted (not for listening)
 
