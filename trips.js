@@ -542,6 +542,7 @@
         sync.can = !!(r.ok && r.data && r.data.trips); sync.canAt = Date.now();
         // Only a relay that knows "ask." requests may get them: an older one would file the text as a public episode request.
         store.set('tp.asks.ep', !!(r.ok && r.data && r.data.episodes));
+        store.set('tp.heard.ok', !!(r.ok && r.data && r.data.heard));
         store.set('tp.maps.ok', !!(r.ok && r.data && r.data.maps));
         store.set('tp.asks.ck', !!(r.ok && r.data && r.data.check));
         store.set('tp.asks.sl', !!(r.ok && r.data && r.data.slides));
@@ -626,7 +627,7 @@
       sync.busy = false;
     }
     if (sync.changed && tripsVisible() && !dialogOpen()) render(); else drawSync();
-    if (sync.state === 'ok') { runAsks(); calPush(); }
+    if (sync.state === 'ok') { runAsks(); calPush(); T.heardSync(); }
     if (sync.again) { sync.again = false; syncSoon(500); }
   }
   function syncText() {
@@ -4136,5 +4137,5 @@
   // Photos whose stop is gone from every trip (and from Recently deleted) are cleared after a while.
   setTimeout(() => P.sweep([...trips, ...binList().map((x) => x.trip)].flatMap((t) => (t.days || []).flatMap((d) => (d.stops || []).map((s) => s.id)))).catch(() => {}), 15000);
 
-  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, checkPins, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitDays, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan, wearFor, guessStays } };
+  window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, syncSoon, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, checkPins, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitDays, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan, wearFor, guessStays } };
 })();

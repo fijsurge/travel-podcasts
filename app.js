@@ -186,20 +186,58 @@
   }
 
   /* ---------- listened or not, for the "Podcasts for today" lists (Home and the day view) ---------- */
-  // Heard to the end once, in any version. Playing it again does not undo that (see remember()).
-  const isHeard = (e) => family(e).some((x) => { const pr = progress[x.id]; return !!pr && !!(pr.done || pr.heard); });
-  // For one you heard on another phone. The place you were at is kept, so "Mark as not listened" brings it back.
+  // heardLog: { [episodeId]: [1 or 0, when] }. 1 is listened (to the end, or marked), 0 is marked as not listened.
+  // Shared between the phones through the relay (heardSync): for each episode, the newest one wins. Your place in an
+  // episode ("progress") is never shared.
+  let heardLog = store.get('tp.heard', null) || {};
+  Object.entries(progress).forEach(([id, pr]) => { if (pr && (pr.done || pr.heard) && !heardLog[id]) heardLog[id] = [1, pr.t || 1]; }); // from before the log
+  store.set('tp.heard', heardLog);
+  function logHeard(id, on) {
+    heardLog[id] = [on ? 1 : 0, Math.max(Date.now(), ((heardLog[id] || [])[1] || 0) + 1)];
+    store.set('tp.heard', heardLog);
+    if (window.TPTrips) window.TPTrips.syncSoon(1500);
+  }
+  // Listened to in any version. Playing it again does not undo that.
+  const isHeard = (e) => family(e).some((x) => (heardLog[x.id] || [])[0] === 1);
+  // "Not listened": keep the place you were at; if it was played to the end, start afresh.
+  function unfinish(x) {
+    const pr = progress[x.id]; if (!pr) return;
+    delete pr.done; delete pr.heard;
+    if (percent(x) >= 100) delete progress[x.id];
+  }
+  const heardShared = () => relayReady() && store.get('tp.heard.ok', false) === true; // the relay is new enough
+  let heardBusy = false;
+  // trips.js calls this after each trip sync. Sends what this phone knows; the answer is both phones' marks together.
+  async function heardSync() {
+    if (heardBusy || !heardShared() || !online()) return;
+    heardBusy = true;
+    try {
+      const mine = new Set(userEps.map((x) => x.id)); // scripts pasted in on this phone are only here
+      const r = await relayPost({ op: 'heard.sync', items: Object.fromEntries(Object.entries(heardLog).filter(([id]) => !mine.has(id))) });
+      if (r.ok && r.data.items) takeHeard(r.data.items);
+    } catch (e) { /* no signal: the next sync sends it */ }
+    heardBusy = false;
+  }
+  function takeHeard(items) {
+    let changed = false;
+    Object.entries(items).forEach(([id, v]) => {
+      const was = heardLog[id];
+      if (!Array.isArray(v) || (was && (was[1] > v[1] || (was[1] === v[1] && was[0] >= v[0])))) return;
+      heardLog[id] = [v[0] ? 1 : 0, v[1]]; changed = true;
+      const x = !v[0] && epById(id); if (x) { unfinish(x); if (markedId === id) markedId = ''; }
+    });
+    if (!changed) return;
+    store.set('tp.heard', heardLog); saveProgress(); updateHeardBtn();
+    if (view === 'home' || view === 'library') renderLibrary();
+    window.dispatchEvent(new Event('tp-library')); // the Trips pages redraw their lists
+  }
   const heardWords = (e) => (isHeard(e) ? 'Mark as not listened' : 'Mark as listened');
   let markedId = ''; // the open episode, if just marked: playing on or pausing must not put it back in "Pick up"
   function toggleHeard(e) {
     const was = isHeard(e);
     if (ep && ep.id === e.id) markedId = was ? '' : e.id;
-    if (was) family(e).forEach((x) => {
-      const pr = progress[x.id]; if (!pr) return;
-      delete pr.done; delete pr.heard;
-      if (percent(x) >= 100) delete progress[x.id]; // played to the end: start afresh
-    });
-    else progress[e.id] = { ch: 0, u: 0, n: 0, ...progress[e.id], done: true, heard: true, t: Date.now() };
+    if (was) family(e).forEach((x) => { unfinish(x); if ((heardLog[x.id] || [])[0]) logHeard(x.id, false); });
+    else { progress[e.id] = { ch: 0, u: 0, n: 0, ...progress[e.id], done: true, t: Date.now() }; logHeard(e.id, true); }
     saveProgress(); updateHeardBtn(); renderLibrary();
     showToast(was ? 'Marked as not listened.' : 'Marked as listened.');
   }
@@ -1441,7 +1479,7 @@
     const li = mk('li', 'card' + (removed ? ' removed' : ''));
     const body = mk('div', 'card-body');
     li.append(coverEl(e), body);
-    const pct = percent(e);
+    const pct = percent(e), again = pct >= 100 || (!pct && isHeard(e)); // listened to, and not part way through again
     const nowPlaying = !removed && ep && ep.id === e.id;
     const where = [e.place || (e.user ? 'Added by you' : 'Episode'), FORMATS[fmtOf(e)].label, variantOf(e)].join(' · ');
     body.append(mk('span', 'place', removed ? 'Removed' : (isNew(e) ? 'NEW \u00b7 ' : '') + where + (nowPlaying ? ' · now ' + (playing ? 'playing' : 'open') : '')));
@@ -1449,7 +1487,7 @@
     if (e.blurb) body.append(mk('p', '', e.blurb));
     const ac = audioCount(e);
     const audioNote = ac === e.chapters.length ? ' · natural voice' : ac ? ` · natural voice for ${ac} of ${e.chapters.length} parts` : '';
-    body.append(mk('div', 'meta', `${e.chapters.length} parts · about ${e.minutes} min${audioNote}${pct ? ' · ' + (pct >= 100 ? 'finished' : pct + '% heard') : ''}`));
+    body.append(mk('div', 'meta', `${e.chapters.length} parts · about ${e.minutes} min${audioNote}${again ? ' · listened' : pct ? ' · ' + pct + '% heard' : ''}`));
     if (!removed && !e.user && ac < e.chapters.length) body.append(statusPill(e));
     if (!removed && pct > 0 && pct < 100) {
       const bar = mk('div', 'progress', ''); const fill = document.createElement('div'); fill.style.width = pct + '%'; bar.append(fill); body.append(bar);
@@ -1462,7 +1500,7 @@
       li.append(actions);
       return li;
     }
-    const go = mk('button', 'primary', nowPlaying ? 'Open player' : pct > 0 && pct < 100 ? 'Resume' : pct >= 100 ? 'Listen again' : 'Listen');
+    const go = mk('button', 'primary', nowPlaying ? 'Open player' : pct > 0 && pct < 100 ? 'Resume' : again ? 'Listen again' : 'Listen');
     go.addEventListener('click', () => {
       location.hash = '#/e/' + encodeURIComponent(e.id);
     });
@@ -2040,7 +2078,7 @@
     };
     add('Play next', 'Plays right after the current episode ends.', () => enqueue(e.id, true));
     add('Add to queue', 'Plays after anything already queued.', () => enqueue(e.id, false));
-    add(heardWords(e), isHeard(e) ? 'Shows it as new to you again.' : 'For one you heard on another phone.', () => toggleHeard(e));
+    add(heardWords(e), heardShared() ? 'Changes it on both your phones.' : isHeard(e) ? 'Shows it as new to you again.' : 'For one you heard on another phone.', () => toggleHeard(e));
     add('Add to a playlist', 'Group episodes for a trip. Only on this phone.', () => openPlPick(e));
     if (e.user) {
       add('Delete from this phone', 'You added this one yourself. It is not on GitHub, so this deletes it for good.', () => removeUserEp(e), 'ghost wide danger');
@@ -2692,12 +2730,11 @@
 
   function remember(done) {
     if (!ep) return;
-    const t = Date.now(), was = progress[ep.id], heard = done || !!was && !!(was.done || was.heard);
+    const t = Date.now();
     progress[ep.id] = done ? { ch: ep.chapters.length - 1, u: units.length, n: units.length, done: true, t } : { ch: chIdx, u: idx, n: units.length, t };
     if (markedId === ep.id) progress[ep.id].done = true;
-    if (heard) progress[ep.id].heard = true; // stays when you play it again
     saveProgress();
-    if (done) updateHeardBtn();
+    if (done) { logHeard(ep.id, true); updateHeardBtn(); }
   }
 
   /* ---------- views and the mini player (playback carries on while you browse) ---------- */
@@ -3292,7 +3329,7 @@
   /* ---------- start up ---------- */
   async function init() {
     // The trip planner (trips.js) uses these; it loads after this file.
-    window.TP = { centreOf: placeCentre, formatOf: fmtOf, isPrimary, $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, relayUrl: () => relay().url, say, stopSay, speakBtn, highlight, heardMark, hideHeard, episodes: () => library, stopsOf, refreshLibrary: () => loadLibrary().then(renderLibrary) };
+    window.TP = { centreOf: placeCentre, formatOf: fmtOf, isPrimary, $, mk, store, showToast, setView, loadLeaflet, OSM_TILES, online, relayPost, relayRaw, relayReady, relayUrl: () => relay().url, say, stopSay, speakBtn, highlight, heardMark, hideHeard, heardSync, episodes: () => library, stopsOf, refreshLibrary: () => loadLibrary().then(renderLibrary) };
     window.addEventListener('tp-trips', () => { if (view === 'home') renderLibrary(); }); // a trip changed: Home lists its episodes first
     $('heard-btn').addEventListener('click', () => { if (ep) toggleHeard(ep); });
     wire(); buildSpeedButtons(); bindMediaKeys();
