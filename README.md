@@ -41,12 +41,15 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Day view:** the map, then the next stop: when it is, when to leave, **Directions** and **Visited**. Tap the coloured
   squares or a map pin to look at another stop. The whole day is listed below; tap a stop there for everything else.
   Works offline.
+- **What to wear today:** on today's page, under the stop. It uses the hourly forecast (Open-Meteo) for the rest of the day near
+  today's stops, or the town you sleep in. It says when rain is likely, goes by how warm it feels, and refreshes every hour.
 - **Your trip on Home:** the trip you are on, or the next one, is at the top, one tap from **Today's plan**.
 - **Podcasts for today:** on the day and at the top of Home, the episodes that go with today's stops. Before a trip,
   Home shows the next trip's. Everywhere else the newest episodes come first (`added:` in the episode file).
   A play icon means you have not finished it; a tick and "Listened" means you have. **Hide listened podcasts** (below the
   list) hides those, on this phone, on Home and on the day. **Show** brings them back.
-- **Mark as listened:** on an open episode, or under ⋯ in Library, for one you heard on another phone. Tap it again to undo.
+  What you have listened to is shared between your phones, like trips (needs the relay). Your place in an episode is not.
+- **Mark as listened:** on an open episode, or under ⋯ in Library, for one you heard somewhere else. Tap it again to undo.
 - **Change plans:** running late, skip the next stop, do another stop first, or add one.
 - **Find a stop** (on a day and on the trip page): search the whole trip by name or type, or show the closest stops
   (worked out on the phone). It says which day each one is on; **Do it today** makes it the next stop.

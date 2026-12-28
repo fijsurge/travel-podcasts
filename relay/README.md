@@ -82,6 +82,9 @@ It uses the same key, `TRIPS_TOKEN`. On each phone the Trips page says *Shared b
 Each phone remembers the version it last synced. When both phones changed a trip, the app merges the two stop by stop
 (where both changed the same detail of the same stop, the phone that syncs second wins), and a stop deleted on either phone stays deleted.
 
+**Listened episodes** are shared the same way, in one file, `heard.json` (op `heard.sync`, after each trip sync). For each
+episode the newest mark wins. Needs the Worker update; with an older Worker each phone keeps its own (the ping reports `heard: true`).
+
 ## Safety
 - The key only reaches the private repository. It cannot change the app or its episodes.
 - Requests without the family code are refused. The Worker also refuses other websites and stops at 15 waiting requests (and 15 waiting reports).

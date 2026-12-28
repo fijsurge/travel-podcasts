@@ -10,6 +10,9 @@
 // PRIVATE repository, so itineraries never become public. Saving sends the version the phone last saw; if the
 // other phone saved in between, the Worker answers with the newer copy instead, and the phone merges the two.
 //
+// Listened episodes (op "heard.sync") are one file, heard.json, in the same private repository. A phone sends its
+// marks; the Worker keeps the newest for each episode and answers with all of them.
+//
 // Asking Claude about trips (ops "ask.send", "ask.list", "ask.get", "ask.done", and an "upload" for a document)
 // uses the same private repository: a request becomes an issue labelled "trip-request" (with any document stored
 // under inbox/), Claude answers with suggestions/<issue number>.json, and the app shows that for you to approve.
@@ -301,6 +304,37 @@ async function asks(env, data) {
   return reply({ ok: false, error: 'Unknown request.' }, 400);
 }
 
+/* ---------- what has been listened to: heard.json, { "<episode id>": [1 or 0, when in ms] } ---------- */
+const MAX_HEARD = 2000;
+function heardItems(o) { // only well-formed marks; a time far ahead (a wrong clock) would win for ever, so it is dropped
+  const ok = (v) => Array.isArray(v) && (v[0] === 0 || v[0] === 1) && Number.isFinite(v[1]) && v[1] > 0 && v[1] < Date.now() + 86400000;
+  return Object.entries(o && typeof o === 'object' ? o : {}).filter(([id, v]) => /^[a-z0-9][\w.-]{0,119}$/i.test(id) && ok(v)).map(([id, v]) => [id, [v[0], v[1]]]);
+}
+async function heardSync(env, data) {
+  const path = '/repos/' + TRIPS_REPO + '/contents/heard.json';
+  for (let tries = 0; tries < 3; tries++) {
+    const cur = await gh(env, path + '?ref=main');
+    let sha, all = new Map();
+    if (cur.ok) {
+      const f = await cur.json(); sha = f.sha;
+      try { all = new Map(heardItems(JSON.parse(fromB64(f.content)))); } catch (e) { return reply({ ok: false, error: 'The listened list is unreadable.' }, 502); }
+    } else if (cur.status !== 404) return reply({ ok: false, error: keyProblem(cur.status) }, 502);
+    let changed = false;
+    heardItems(data.items).forEach(([id, v]) => {
+      const was = all.get(id);
+      if (was ? v[1] > was[1] || (v[1] === was[1] && v[0] > was[0]) : all.size < MAX_HEARD) { all.set(id, v); changed = true; }
+    });
+    const items = Object.fromEntries([...all].sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+    if (!changed) return reply({ ok: true, items }, 200);
+    const body = { message: 'Episodes listened to', content: toB64(JSON.stringify(items, null, 1)), branch: 'main' };
+    if (sha) body.sha = sha;
+    const r = await gh(env, path, { method: 'PUT', body: JSON.stringify(body) });
+    if (r.ok) return reply({ ok: true, items }, 200);
+    if (r.status !== 409 && r.status !== 422) return reply({ ok: false, error: 'GitHub refused the listened list (' + r.status + ').' }, 502); // else the other phone saved first: read again
+  }
+  return reply({ ok: false, error: 'The listened list changed while saving; it will try again.' }, 502);
+}
+
 /* ---------- calendars: .ics files in the private repository, served to subscribed calendar apps ---------- */
 const calPath = (key) => '/repos/' + TRIPS_REPO + '/contents/calendars/' + key + '.ics';
 async function calPut(env, data) {
@@ -518,13 +552,14 @@ export default {
       const r = await gh(env, '/repos/' + TRIPS_REPO + '/issues?per_page=1');
       if (!r.ok) return reply({ ok: false, error: keyProblem(r.status) }, 502);
     }
-    if (data && data.ping) return reply({ ok: true, message: 'Connected.', keyTested: !!data.test, feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, slides: !!env.TRIPS_TOKEN, calendar: !!env.TRIPS_TOKEN, google: gReady(env), maps: true }, 200);
+    if (data && data.ping) return reply({ ok: true, message: 'Connected.', keyTested: !!data.test, feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, slides: !!env.TRIPS_TOKEN, calendar: !!env.TRIPS_TOKEN, google: gReady(env), maps: true, heard: true }, 200);
     if (data && data.op === 'maps.resolve') {
       const url = await resolveMaps(data.url);
       return url ? reply({ ok: true, url }, 200) : reply({ ok: false, error: 'Could not open that Google Maps link.' }, 400);
     }
     if (data && typeof data.op === 'string' && data.op.startsWith('trips.')) return trips(env, data);
     if (data && typeof data.op === 'string' && data.op.startsWith('ask.')) return asks(env, data);
+    if (data && data.op === 'heard.sync') return heardSync(env, data);
     if (data && data.op === 'cal.put') return calPut(env, data);
     if (data && data.op === 'gcal.sync') return gcalSync(env, data);
     if (data && data.op === 'gcal.drop') return gcalDrop(env, data);
