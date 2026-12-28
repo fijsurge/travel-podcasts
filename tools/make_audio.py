@@ -344,14 +344,21 @@ def cmd_chapter(args):
     print(f"wrote {mp3} ({mp3.stat().st_size // 1024} KB, {t / 60:.1f} min)")
 
 
-REF_TEXT = ("The river is called the Senne, and you have to imagine it nothing like a proper river. It is a small, slow "
-            "stream that used to wander across a wide, wet valley, splitting into channels and making little islands "
-            "as it went. Not exactly a glamorous start.")
-REF_VOICES = {"anna": "af_heart", "ben": "bm_george"}
+# Chatterbox copies the mood of these clips as well as the voice, so the hosts sound lively here on purpose.
+REFS = {  # host: (Kokoro voice, speed, text)
+    "anna": ("af_heart", 1.06,
+             "Wait, hold on. You're telling me there's a pub, right there, and we're walking past it? No! Absolutely "
+             "not. Okay, fine, tell me about the chimneys. But make it quick, because I can smell chips, and I am "
+             "only human!"),
+    "ben": ("bm_george", 1.05,
+            "Oh, this is my favorite part! Nobody ever asks about the drains. Honestly, nobody. And they're "
+            "wonderful! Well... I think they're wonderful. You're laughing at me, aren't you? That's all right. "
+            "You'll be talking about these drains tomorrow."),
+}
 
 
 def cmd_refs(_args):
-    """Kokoro reads one short passage in each host voice; Chatterbox then clones those clips."""
+    """Kokoro reads a short lively passage in each host voice; Chatterbox then clones those clips."""
     import soundfile as sf
     from kokoro_onnx import Kokoro
     kokoro = Kokoro(
@@ -359,8 +366,8 @@ def cmd_refs(_args):
         os.environ.get("KOKORO_VOICES", str(ROOT / "models" / "voices-v1.0.bin")),
     )
     (ROOT / "refs").mkdir(exist_ok=True)
-    for who, voice in REF_VOICES.items():
-        samples, sr = kokoro.create(REF_TEXT, voice=voice, speed=1.0, lang=lang_of(voice))
+    for who, (voice, speed, text) in REFS.items():
+        samples, sr = kokoro.create(text, voice=voice, speed=speed, lang=lang_of(voice))
         sf.write(str(ROOT / "refs" / f"{who}.wav"), samples, sr)
         print(f"refs/{who}.wav  {len(samples) / sr:.1f}s")
 
