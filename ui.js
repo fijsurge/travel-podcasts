@@ -47,6 +47,7 @@
     [/save a copy/i, 'download'], [/open a trip file|^open$/i, 'folder-open'], [/document or photo/i, 'paperclip'],
     [/^(delete|clear the queue|remove)/i, 'trash-2'], [/^(edit|rename)/i, 'pencil'],
     [/new trip|new playlist|new episode|add a stop|add an episode|^add\b|^＋/i, 'plus'],
+    [/^hide listened/i, 'eye-off'], [/^show \d+ listened/i, 'eye'],
     [/^(play|listen|resume)/i, 'play'], [/^pause/i, 'pause'], [/test this voice/i, 'volume-2'],
     [/^back to today/i, 'sun'], [/^website/i, 'globe'], [/^book\b/i, 'ticket'], [/look it up|^find|search/i, 'search'],
     [/^today/i, 'sun'], [/day view|day by day/i, 'calendar-days'],

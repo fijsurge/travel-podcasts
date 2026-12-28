@@ -2121,8 +2121,8 @@
     $('sact-title').textContent = 'Episodes for this trip';
     const box = $('sact-opts'); box.textContent = '';
     tripEpisodes(trip).forEach(({ ep, n }) => {
-      const b = mk('button', 'opt'); b.type = 'button'; b.dataset.icon = 'headphones';
-      b.append(mk('span', '', ep.title), mk('small', '', (ep.minutes ? ep.minutes + ' min · ' : '') + (n ? coversWords(n) : BEFORE)));
+      const b = mk('button', 'opt'); b.type = 'button'; const m = T.heardMark(ep); b.dataset.icon = m.icon;
+      b.append(mk('span', '', ep.title), mk('small', '', m.words + (ep.minutes ? ep.minutes + ' min · ' : '') + (n ? coversWords(n) : BEFORE)));
       b.addEventListener('click', () => { $('dlg-sact').close(); location.hash = '#/e/' + encodeURIComponent(ep.id); });
       box.append(b);
     });
@@ -2306,13 +2306,14 @@
     const eps = dayEpisodes(trip, di);
     if (eps.length) {
       box.append(mk('h2', 'view-h', dayDate(trip, di) === todayISO() ? 'Podcasts for today' : 'Podcasts for this day'));
-      const list = mk('div', 'day-eps');
-      eps.forEach(({ ep, words }) => {
-        const b = mk('button', 'opt'); b.type = 'button'; b.dataset.icon = 'headphones';
-        b.append(mk('span', '', ep.title), mk('small', '', ep.minutes + ' min · ' + words));
+      const list = mk('div', 'day-eps'), { show, foot } = T.hideHeard(eps, box, () => drawRest(box, trip, di, plan, redraw));
+      show.forEach(({ ep, words }) => {
+        const m = T.heardMark(ep), b = mk('button', 'opt' + (m.icon === 'check' ? ' heard' : '')); b.type = 'button'; b.dataset.icon = m.icon;
+        b.append(mk('span', '', ep.title), mk('small', '', m.words + ep.minutes + ' min · ' + words));
         b.addEventListener('click', () => { location.hash = '#/e/' + encodeURIComponent(ep.id); });
         list.append(b);
       });
+      list.append(...foot);
       box.append(list);
     }
     if (day.stops.length) {
