@@ -32,6 +32,8 @@ to a shipped file, so phones pick up the new version.
   what to wear, the podcasts, and the whole day as short rows.
   In the list each row has one button: Visited, then Rate it (up to today). Any other
   new action on a stop goes in its sheet (`openStopActs`), a new trip job in "Calendar, slides and more", not on the page.
+- **Swiping left or right on the day view changes the day** (`wireDaySwipe()`). Rows that scroll sideways, the full-screen map
+  and "Edit this day" keep their own touches. The Days buttons stay, for anyone who does not swipe.
 - Tapping a stop's icon changes its type (`openKind`).
 - **The trip card (`progressCard()`) never counts down to the end.** It counts what you have done, and looks ahead only to the
   next move. No "days left", "last day" or percentages; "Day 5 of 10" shows only after a tap. Each day's `stay` is the town you sleep in.

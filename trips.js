@@ -1232,6 +1232,7 @@
   function render(fresh) {
     Object.keys(maps).forEach((k) => { if (k !== 'edit') dropMap(k); });
     const y = fresh ? 0 : window.scrollY;
+    body().classList.toggle('swipes', cur.page === 'day' && !cur.edit);
     if (cur.page === 'list') renderList();
     else {
       const trip = tripById(cur.id);
@@ -2300,6 +2301,50 @@
     cur.redraw = draw;
     drawDayMap(mapBox, day.stops, 'day', () => (shown() || {}).id, pick);
   }
+  // Swipe left for the next day, right for the day before. The page follows the finger, and pulls back at either end of
+  // the trip. The Days buttons do the same without a swipe. Swipes replace the page in the phone's history, so Back
+  // still leaves the day view in one go.
+  function wireDaySwipe() {
+    const box = body(), calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let g = null; // the touch under way: { x, y, t, dx, on }
+    const scrolls = (el) => { for (; el && el !== box; el = el.parentElement) if (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true; return false; };
+    const other = (dx) => { const t = tripById(cur.id), to = cur.day + (dx < 0 ? 1 : -1); return t && to >= 0 && to < t.days.length ? dayHash(t, to) : null; };
+    const move = (x, ms) => {
+      if (calm.matches) return;
+      box.style.transition = ms ? 'transform ' + ms + 'ms ease-out' : ''; box.style.transform = x ? 'translateX(' + x + 'px)' : '';
+    };
+    const drop = () => { if (g && g.on) move(0, 160); g = null; };
+    box.addEventListener('touchstart', (e) => {
+      drop();
+      if (e.touches.length > 1 || !box.classList.contains('swipes') || (window.visualViewport && window.visualViewport.scale > 1.05)) return;
+      const p = e.touches[0];
+      if (p.clientX < 24 || p.clientX > window.innerWidth - 24) return; // the phone's own back swipe
+      if (document.body.classList.contains('map-open') || e.target.closest('input, textarea, select') || scrolls(e.target)) return;
+      g = { x: p.clientX, y: p.clientY, t: e.timeStamp, dx: 0, on: false };
+    }, { passive: true });
+    box.addEventListener('touchmove', (e) => {
+      if (!g) return;
+      if (e.touches.length > 1) { drop(); return; }
+      const dx = e.touches[0].clientX - g.x, dy = e.touches[0].clientY - g.y;
+      if (!g.on) {
+        if (Math.hypot(dx, dy) < 12) return;
+        if (Math.abs(dx) < 1.5 * Math.abs(dy)) { g = null; return; } // scrolling up or down
+        g.on = true;
+      }
+      g.dx = dx;
+      move(other(dx) ? dx : dx / 5, 0);
+    }, { passive: true });
+    box.addEventListener('touchcancel', drop);
+    box.addEventListener('touchend', (e) => {
+      if (!g || !g.on) { g = null; return; }
+      const dx = g.dx, far = Math.abs(dx) > 70 || (Math.abs(dx) > 30 && e.timeStamp - g.t < 250), to = far && other(dx);
+      if (!to) { drop(); return; }
+      g = null;
+      // The new day comes in from the side it was pulled from.
+      window.addEventListener('hashchange', () => { move(dx < 0 ? 90 : -90, 0); void box.offsetWidth; move(0, 180); }, { once: true });
+      location.replace(to);
+    });
+  }
   // Where you come from to reach a stop: for the next one, the last place you finished; else the stop before it.
   function cameFrom(day, s) {
     if (s === todo(day)[0]) return lastDone(day);
@@ -2453,6 +2498,7 @@
       const chips = mk('div', 'chips day-chips');
       trip.days.forEach((d, i) => { const b = btn('chip-btn', nearDay(trip, i), () => { if (i !== di) location.hash = dayHash(trip, i); }); b.setAttribute('aria-pressed', String(i === di)); chips.append(b); });
       box.append(head, chips);
+      if (window.matchMedia('(pointer: coarse)').matches) box.append(mk('p', 'fine', 'Swipe left or right to change the day.'));
       // The day shown sits in the middle, so the days around it are in view; a redraw leaves the row where you moved it.
       const c = chips.getBoundingClientRect(), b = chips.children[di].getBoundingClientRect();
       chips.scrollLeft = old ? oldLeft : b.left - c.left - (c.width - b.width) / 2;
@@ -4211,6 +4257,7 @@
     $('sl-file').addEventListener('click', () => { keepCast(); saveSlideFile(); });
     $('dlg-cal').addEventListener('close', () => { if (cur.page !== 'list') render(); });
     $('trip-file').addEventListener('change', () => { const f = $('trip-file').files[0]; $('trip-file').value = ''; if (f) importTrip(f); });
+    wireDaySwipe();
     // A day view left open re-times itself as the clock moves on.
     setInterval(() => { if (cur.page === 'day' && cur.redraw && tripsVisible() && !document.hidden && !$('main').querySelector(':focus') && !document.querySelector('dialog[open]')) { const t = tripById(cur.id); if (t && dayDate(t, cur.day) === todayISO()) cur.redraw(); } }, 60000);
   }

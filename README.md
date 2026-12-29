@@ -40,7 +40,7 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
   removes things. Both phones share the ticks. It is also under **Calendar, slides and more**.
 - **Day view:** the map, then the next stop: when it is, when to leave, **Directions** and **Visited**. Tap the coloured
   squares or a map pin to look at another stop. The whole day is listed below; tap a stop there for everything else.
-  Works offline.
+  Swipe left or right to change the day. Works offline.
 - **What to wear today:** on today's page, under the stop. It uses the hourly forecast (Open-Meteo) for the rest of the day near
   today's stops, or the town you sleep in. It says when rain is likely, goes by how warm it feels, and refreshes every hour.
 - **Your trip on Home:** the trip you are on, or the next one, is at the top, one tap from **Today's plan**.

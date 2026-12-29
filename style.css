@@ -702,6 +702,9 @@ body.has-mini .undo-bar { bottom: calc(env(safe-area-inset-bottom) + var(--tab-h
 .day-map.full { position: fixed; inset: 0; z-index: 2000; height: auto; margin: 0; border: 0; border-radius: 0; }
 .day-map.full .map-big { top: calc(env(safe-area-inset-top) + 10px); }
 body.map-open { overflow: hidden; }
+/* Day view: sideways swipes change the day (wireDaySwipe in trips.js); up and down still scrolls. */
+#trips-body.swipes { touch-action: pan-y pinch-zoom; }
+main:has(#trips-body.swipes) { overflow-x: clip; }
 .sf-gmaps { padding: 6px 2px; }
 /* episodes at trip stops */
 .listen { display: inline-flex; align-items: center; gap: 6px; }
