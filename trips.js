@@ -1422,6 +1422,23 @@
     a.setAttribute('aria-label', (s.book ? 'Book ' : 'Website for ') + s.name);
     return a;
   }
+  // A stop's notes, with any web address in them as a link. The link shows the site's name, not the whole address.
+  function noteText(text) {
+    const p = mk('p', 'tr-notes');
+    String(text).split(/((?:https?:\/\/|www\.)[^\s"<>]+)/i).forEach((part, i) => {
+      if (i % 2 === 0) { p.append(part); return; }
+      // Punctuation after an address belongs to the sentence; a closing bracket does too, unless the address opened it.
+      let raw = part.replace(/[.,;:!?'\u2019\u201d]+$/, '');
+      while (/[)\]]$/.test(raw) && raw.split(/[)\]]/).length > raw.split(/[([]/).length) raw = raw.slice(0, -1).replace(/[.,;:!?]+$/, '');
+      let u = null;
+      try { u = new URL(/^www\./i.test(raw) ? 'https://' + raw : raw); } catch (e) { /* not an address after all */ }
+      if (!u) { p.append(part); return; }
+      const a = mk('a', 'note-link', u.hostname.replace(/^www\./, ''));
+      a.href = u.href; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      p.append(a, part.slice(raw.length));
+    });
+    return p;
+  }
   function stopMeta(s) {
     return kindWords(s).concat(durText(durOf(s))).join(' · ');
   }
@@ -2365,6 +2382,7 @@
     const more = btn('btn-sm ghost dp-more', '', () => openStopActs(trip, di, s), 'More for ' + s.name); more.dataset.icon = 'ellipsis'; acts.append(more);
     box.append(acts);
     const lis = listenFor(trip, s), more2 = mk('div', 'dp-acts');
+    if (s.url) more2.append(linkEl(s)); // only a real link here; "Look it up" stays in the sheet
     if (lis) more2.append(listenBtn(lis));
     if (next) { const b = btn('btn-sm ghost', 'Change plans', () => openChange(trip, di)); more2.append(b); }
     if (more2.children.length) box.append(more2);
@@ -2721,7 +2739,7 @@
     const ti = todayIndex(trip);
     if (cur.page !== 'day' || cur.day !== di) box.append(iconLine('stop-day', 'calendar-days', (nearDay(trip, di) === dayLabel(dayDate(trip, di)) ? '' : nearDay(trip, di) + ', ') + longDay(trip, di)));
     const pn = notesEl(s, true); if (pn) box.append(pn);
-    if (s.notes) box.append(mk('p', 'tr-notes', s.notes));
+    if (s.notes) box.append(noteText(s.notes));
     const fc = facesEl(s); if (fc) box.append(fc);
     if (s.memo) { const ul = mk('ul', 'memos'); memosOf(s).forEach((t) => ul.append(mk('li', '', t))); box.append(mk('strong', '', memosOf(s).length > 1 ? 'Your memories' : 'Your memory'), ul); }
     const pics = mk('div', 'ph-grid'); box.append(pics);
@@ -2789,7 +2807,8 @@
     $('sact-title').textContent = x.s.name;
     const box = $('sact-opts'); box.textContent = '';
     if (x.s.where) box.append(mk('p', '', x.s.where));
-    if (x.s.notes) box.append(mk('p', 'tr-notes', x.s.notes));
+    if (x.s.notes) box.append(noteText(x.s.notes));
+    const link = linkEl(x.s, 'btn-sm ghost place-link so-go'); if (link) box.append(link);
     const to = trips.filter((t) => t !== x.trip && !tripOver(t)).sort((a, b) => a.start.localeCompare(b.start));
     box.append(mk('p', 'fine', to.length ? 'Pick a trip to add it to.' : 'Make a new trip first. Then add it from here.'));
     to.forEach((t) => optRow(box, 'calendar-days', t.name, tripDates(t), () => openSavedDay(x, t)));
