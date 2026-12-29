@@ -2382,6 +2382,7 @@
     const more = btn('btn-sm ghost dp-more', '', () => openStopActs(trip, di, s), 'More for ' + s.name); more.dataset.icon = 'ellipsis'; acts.append(more);
     box.append(acts);
     const lis = listenFor(trip, s), more2 = mk('div', 'dp-acts');
+    if (s.url) more2.append(linkEl(s)); // only a real link here; "Look it up" stays in the sheet
     if (lis) more2.append(listenBtn(lis));
     if (next) { const b = btn('btn-sm ghost', 'Change plans', () => openChange(trip, di)); more2.append(b); }
     if (more2.children.length) box.append(more2);
