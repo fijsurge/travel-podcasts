@@ -91,6 +91,12 @@ deletes the key. Needs the Worker update (the ping reports `share: true`); until
 **Listened episodes** are shared the same way, in one file, `heard.json` (op `heard.sync`, after each trip sync). For each
 episode the newest mark wins. Needs the Worker update; with an older Worker each phone keeps its own (the ping reports `heard: true`).
 
+## When the app does not update after a change
+The app is published by the **pages build and deployment** run, on GitHub under **Actions**. It normally takes about a minute.
+If it stays *queued*, check <https://www.githubstatus.com>, then open the run and tap **Cancel workflow** and **Re-run all jobs**.
+Still queued? The next change pushed to `main` starts a new run. If that one waits too, ask GitHub Support, with the run's number.
+The Worker is published separately by Cloudflare, so it can be up to date while the app is not.
+
 ## Safety
 - The key only reaches the private repository. It cannot change the app or its episodes.
 - Requests without the family code are refused. The Worker also refuses other websites and stops at 15 waiting requests (and 15 waiting reports).
