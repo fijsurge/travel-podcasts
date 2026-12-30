@@ -1409,6 +1409,8 @@
     if (set && set.name && plain(set.name) !== plain(s.name)) { b.url = ''; b.book = ''; b.check = null; b.rate = null; }
     return b;
   }
+  // The link says "Book" only while there is a booking to make: a stop already booked or visited says "Website".
+  const toBook = (s) => !!s.book && s.status !== 'done' && !(s.fixed && s.kind !== 'travel');
   function linkEl(s, cls) {
     if (!s.url) {
       if (!lookable(s)) return null;
@@ -1418,9 +1420,9 @@
       q.setAttribute('aria-label', 'Search the web for ' + s.name);
       return q;
     }
-    const a = mk('a', cls || 'btn-sm ghost place-link', s.book ? 'Book' : 'Website');
+    const a = mk('a', cls || 'btn-sm ghost place-link', toBook(s) ? 'Book' : 'Website');
     a.href = s.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
-    a.setAttribute('aria-label', (s.book ? 'Book ' : 'Website for ') + s.name);
+    a.setAttribute('aria-label', (toBook(s) ? 'Book ' : 'Website for ') + s.name);
     return a;
   }
   // A stop's notes, with any web address in them as a link. The link shows the site's name, not the whole address.
@@ -3614,7 +3616,7 @@
     placeNotes(s).forEach((n) => out.push(n.text + '.'));
     if (e.prev && s.go && (s.go.how || s.go.mode)) out.push('Getting there: ' + (s.go.how || MODES[s.go.mode].text) + (s.go.min ? ' (' + durText(s.go.min) + ')' : '') + '.');
     if (notes && s.notes) out.push('', s.notes);
-    if (s.url) out.push('', (s.book ? 'Book: ' : 'Website: ') + s.url);
+    if (s.url) out.push('', (toBook(s) ? 'Book: ' : 'Website: ') + s.url);
     out.push('Directions: ' + (e.prev ? legUrl(e.prev, s) : dirUrl(s)));
     out.push('', 'From the trip \u201c' + trip.name + '\u201d in The P&P Travels.');
     return out.join('\n').replace(/^\n+/, '');
