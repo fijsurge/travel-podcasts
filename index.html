@@ -361,6 +361,20 @@
 </dialog>
 
 <!-- Name -->
+<dialog id="dlg-invite">
+  <form method="dialog" class="sheet">
+    <h2>Use an invite link</h2>
+    <p class="fine">Copy the link from your message first.</p>
+    <button class="primary wide" id="inv-paste" type="button" data-icon="link">Paste the link</button>
+    <label class="field">Or put it here
+      <input id="inv-link" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-mic="off">
+    </label>
+    <p class="fine" id="inv-err" role="status"></p>
+    <button class="ghost wide" id="inv-open" type="button" data-icon="folder-open">Open the trip</button>
+    <button class="ghost wide" value="close">Cancel</button>
+  </form>
+</dialog>
+
 <dialog id="dlg-name">
   <form method="dialog" class="sheet">
     <h2 id="name-title">Name</h2>

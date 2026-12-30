@@ -528,6 +528,122 @@
     return normTrip(out);
   }
 
+  /* ---------- invites: a trip someone else shared with this phone by a link, with no family code ----------
+   * tp.follow remembers, for each trip, where it comes from ({ relay, key }) and the copy last received (sha, base).
+   * Updates come in and are merged around what changed here; nothing ever goes back, so ticks, ratings and edits on a
+   * guest's phone stay on it. The entry outlives deleting the trip, so bringing the trip back resumes the updates. */
+  let follows = store.get('tp.follow', {}) || {};
+  const saveFollows = () => store.set('tp.follow', follows);
+  const canInvite = () => T.relayReady() && store.get('tp.share.ok', false) === true;
+  const inviteLink = (id, key) => location.href.split(/[?#]/)[0] + '#/join/' + id + '/' + key + '/' + encodeURIComponent(T.relayUrl().replace(/^https:\/\//, ''));
+  function readInvite(text) { // the link may arrive with words around it, pasted from a message
+    const m = String(text || '').match(/#\/join\/([a-z0-9]{6,40})\/([a-f0-9]{32})\/([\w.%:-]+)/i);
+    if (!m) return null;
+    let u; try { u = new URL('https://' + decodeURIComponent(m[3]).replace(/[.]+$/, '')); } catch (e) { return null; }
+    return { id: m[1], key: m[2].toLowerCase(), relay: u.origin + u.pathname.replace(/\/+$/, '') };
+  }
+  async function fetchInvite(id, f) {
+    const r = await fetch(f.relay + '/trip/' + id + '/' + f.key, { cache: 'no-store' });
+    let d = null; try { d = await r.json(); } catch (e) { /* not json */ }
+    if (d && d.gone) return { gone: true };
+    if (!r.ok || !d || !d.trip || d.trip.id !== id || !Array.isArray(d.trip.days)) throw new Error((d && d.error) || 'Could not open that trip just now.');
+    return { sha: d.sha, trip: normTrip(d.trip) };
+  }
+  let followBusy = false;
+  async function runFollows() {
+    if (followBusy || !T.online() || dialogOpen()) return;
+    followBusy = true;
+    let changed = false;
+    for (const id of Object.keys(follows)) {
+      if (!tripById(id)) continue;
+      const f = follows[id];
+      try {
+        const d = await fetchInvite(id, f);
+        if (dialogOpen()) { syncSoon(4000); break; } // a form opened meanwhile: leave the trip under it alone
+        const now = tripById(id); // looked up again: it may have changed here while waiting
+        if (!now || follows[id] !== f) continue;
+        f.gone = !!d.gone;
+        if (!d.gone) {
+          if (d.sha !== f.sha) { replaceLocal(mergeTrips(JSON.parse(f.base), now, d.trip)); f.sha = d.sha; f.base = asText(d.trip); changed = true; }
+          f.at = Date.now();
+        }
+        f.off = false;
+      } catch (e) { f.off = true; }
+    }
+    saveFollows(); followBusy = false;
+    if (changed && tripsVisible() && !dialogOpen()) render(); else drawSync();
+  }
+  function followText(f) {
+    if (f.gone) return 'This invite has stopped. You keep your copy.';
+    if (f.off || !T.online()) return 'Shared with you. It updates when you are back online.';
+    return 'Shared with you. New plans show up here. Your changes stay on this phone.';
+  }
+  // Tapping an invite link (or pasting it): show which trip it is, then add it.
+  async function openInvite(inv, link) {
+    const sheet = (title) => { $('sact-title').textContent = title; const b = $('sact-opts'); b.textContent = ''; return b; };
+    let box = sheet('Your invite');
+    box.append(mk('p', 'fine', 'Opening the trip\u2026'));
+    if (!$('dlg-sact').open) $('dlg-sact').showModal();
+    const token = {}; openInvite.now = token;
+    let d = null, why = '';
+    try { d = await fetchInvite(inv.id, inv); } catch (e) { why = e instanceof TypeError ? 'No connection. Try again when you are online.' : e.message; }
+    if (openInvite.now !== token || !$('dlg-sact').open || $('sact-title').textContent !== 'Your invite') return;
+    if (!d || d.gone) {
+      box = sheet('Your invite');
+      box.append(mk('p', 'fine', d ? 'This invite has stopped. Ask for a new link.' : why));
+      if (!d) optRow(box, 'refresh-cw', 'Try again', '', () => openInvite(inv, link));
+      return;
+    }
+    const have = tripById(inv.id), t = d.trip;
+    const go = () => { $('dlg-sact').close(); location.hash = '#/trip/' + encodeURIComponent(t.id); };
+    box = sheet(t.name);
+    box.append(mk('p', 'fine', tripDates(t) + ', ' + plural(t.days.length, 'day') + '.'));
+    if (navigator.standalone === false) { // iPhone: the browser and the app on the Home Screen do not share trips
+      box.append(mk('p', 'fine', 'Is the app on your Home Screen? Copy the link. In that app, tap Trips, then Use an invite link.'));
+      optRow(box, 'copy', 'Copy the link', 'For the app on your Home Screen', () => copyLink(link, 'Link copied. Now open the app.'));
+    }
+    if (have && (T.relayReady() && syncRecs[t.id])) { box.append(mk('p', 'fine', 'You already have this trip.')); optRow(box, 'check', 'Open the trip', '', go); return; }
+    optRow(box, 'plus', 'Add this trip', 'You see the plan and any changes to it', () => {
+      const f = follows[t.id], mine = tripById(t.id);
+      // Followed before (here or in Recently deleted): keep what was changed here. Any other copy, say from a file, makes way.
+      if (mine && f) replaceLocal(mergeTrips(JSON.parse(f.base), mine, t));
+      else { if (mine) toBin(mine); replaceLocal(t); }
+      follows[t.id] = { relay: inv.relay, key: inv.key, sha: d.sha, base: asText(t), at: Date.now() }; saveFollows();
+      showToast('Added "' + t.name + '".');
+      go();
+    });
+  }
+  async function copyLink(url, done) { try { await navigator.clipboard.writeText(url); showToast(done); } catch (e) { window.prompt('Copy this link:', url); } }
+  function useInvite(text) {
+    const inv = readInvite(text);
+    if (!inv) { $('inv-err').textContent = 'That is not an invite link. Copy the whole link and try again.'; return; }
+    $('dlg-invite').close(); openInvite(inv, text);
+  }
+  function openPasteInvite() { $('inv-link').value = ''; $('inv-err').textContent = ''; $('dlg-invite').showModal(); }
+  // The other side: make, send and stop the link for one of your trips.
+  async function openShare(trip) {
+    $('sact-title').textContent = 'Invite someone';
+    const box = $('sact-opts');
+    const busy = (text) => { box.textContent = ''; box.append(mk('p', 'fine', text)); };
+    const here = () => $('dlg-sact').open && $('sact-title').textContent === 'Invite someone';
+    const ask = async (op, text) => {
+      busy(text);
+      try { const d = await call({ op, id: trip.id }); if (here()) draw(d.key || ''); }
+      catch (e) { if (here()) { busy(e instanceof TypeError ? 'No connection. Try again when you are online.' : e.message); optRow(box, 'refresh-cw', 'Try again', '', () => ask(op, text)); } }
+    };
+    const draw = (key) => {
+      box.textContent = '';
+      box.append(mk('p', 'fine', 'Anyone with the link can see this trip, with its notes and addresses.'), mk('p', 'fine', 'They cannot change your trip. They do not see your ratings or memories.'));
+      if (!key) { optRow(box, 'link', 'Make an invite link', 'No code needed', () => ask('share.on', 'Making the link\u2026')); return; }
+      const url = inviteLink(trip.id, key);
+      if (navigator.share) optRow(box, 'send', 'Send the link', 'In a message or email', () => navigator.share({ title: trip.name, text: 'See our trip, ' + trip.name + ':', url }).catch(() => {}));
+      optRow(box, 'copy', 'Copy the link', '', () => copyLink(url, 'Link copied. Paste it into a message.'));
+      optRow(box, 'x', 'Stop sharing', 'The link stops. People keep the copy they have.', () => ask('share.off', 'Stopping the link\u2026'));
+    };
+    if (!$('dlg-sact').open) $('dlg-sact').showModal();
+    ask('share.get', 'One moment\u2026');
+  }
+
   async function call(body) {
     const r = await T.relayPost(body);
     if (!r.ok && !(r.data && r.data.conflict)) { const e = new Error((r.data && r.data.error) || ('The relay answered ' + r.status + '.')); e.status = r.status; throw e; }
@@ -546,6 +662,7 @@
         store.set('tp.maps.ok', !!(r.ok && r.data && r.data.maps));
         store.set('tp.asks.ck', !!(r.ok && r.data && r.data.check));
         store.set('tp.asks.sl', !!(r.ok && r.data && r.data.slides));
+        store.set('tp.share.ok', !!(r.ok && r.data && r.data.share));
         store.set('tp.cal.ok', !!(r.ok && r.data && r.data.calendar));
         store.set('tp.gcal.ok', !!(r.ok && r.data && r.data.google));
         const a = !!(r.ok && r.data && r.data.asks);
@@ -578,6 +695,7 @@
     window.dispatchEvent(new Event('tp-trips'));
   }
   async function runSync() {
+    runFollows();
     if (sync.busy) { sync.again = true; return; }
     const ok = await canSync();
     if (!ok) { sync.state = ok === null || !T.online() ? 'offline' : 'off'; drawSync(); return; }
@@ -590,6 +708,16 @@
       // keep them all here and send them again.
       if (!remote.size && Object.keys(syncRecs).length) { syncRecs = {}; saveRecs(); }
       for (const t of trips.slice()) {
+        if (follows[t.id]) { // came from an invite link
+          if (!remote.has(t.id)) continue; // someone else's trip: it never goes to this family's store
+          // This phone has the family code now: it becomes a normal shared trip, keeping only what changed here.
+          const d = await call({ op: 'trips.get', id: t.id }), theirs = normTrip(d.trip);
+          const merged = mergeTrips(JSON.parse(follows[t.id].base), tripById(t.id) || t, theirs);
+          delete follows[t.id]; saveFollows();
+          replaceLocal(merged); syncRecs[t.id] = { sha: d.sha, base: asText(theirs) };
+          if (asText(merged) !== asText(theirs)) await push(merged);
+          continue;
+        }
         const rec = syncRecs[t.id], dirty = !rec || asText(t) !== rec.base, rsha = remote.get(t.id);
         if (rec && !rsha) { // deleted on the other phone
           if (!dirty) { trips = trips.filter((x) => x.id !== t.id); delete syncRecs[t.id]; store.set('tp.trips', trips); sync.changed = true; window.dispatchEvent(new Event('tp-trips')); continue; }
@@ -631,6 +759,9 @@
     if (sync.again) { sync.again = false; syncSoon(500); }
   }
   function syncText() {
+    const f = cur.page !== 'list' && follows[cur.id];
+    if (f) return followText(f);
+    if (sync.state === 'off' && !T.relayReady() && trips.some((t) => follows[t.id])) return 'Trips shared with you update by themselves.';
     if (sync.state === 'off') return T.relayReady() ? 'Kept on this phone. Your relay needs the trips update to share them (see relay/README.md).' : 'Kept on this phone only. To share trips between phones, set up the request relay in Settings.';
     if (sync.state === 'busy') return 'Syncing with your other phone…';
     if (sync.state === 'offline') return 'Can’t reach the internet just now. Changes are saved here and sync when you are back online.';
@@ -1221,6 +1352,13 @@
     }
     m = h.match(/^#\/trip\/([^/]+)$/);
     if (m) { cur = { page: 'trip', id: decodeURIComponent(m[1]), day: 0 }; render(true); syncSoon(0); return true; }
+    if (/^#\/join\//.test(h)) {
+      const inv = readInvite(h), link = location.href;
+      history.replaceState(null, '', '#/trips');
+      cur = { page: 'list', id: null, day: 0 }; render(true);
+      if (inv) openInvite(inv, link); else { openPasteInvite(); $('inv-err').textContent = 'Part of that link is missing. Copy the whole link and try again.'; }
+      return true;
+    }
     if (h === '#/trips') { cur = { page: 'list', id: null, day: 0 }; render(true); syncSoon(0); return true; }
     return false;
   }
@@ -1258,7 +1396,7 @@
     const cb = claudeBox(null); if (cb) box.append(cb);
     const sorted = trips.slice().sort((a, b) => b.start.localeCompare(a.start));
     if (!sorted.length) {
-      const e = mk('div', 'empty'); e.append(mk('h2', '', 'No trips yet'), mk('p', '', 'Start one, or load the Chicago trip to try things out.'));
+      const e = mk('div', 'empty'); e.append(mk('h2', '', 'No trips yet'), mk('p', '', 'Start one. Were you sent an invite? Tap Use an invite link.'));
       box.append(e);
     }
     const ul = mk('ul', 'cards');
@@ -1282,6 +1420,7 @@
     box.append(ul);
     box.append(btn('primary wide', '＋ New trip', () => openTripForm(null)));
     if (canAsk()) box.append(btn('ghost wide', 'Bring in an itinerary', () => openAsk('new', null)));
+    box.append(btn('ghost wide', 'Use an invite link', openPasteInvite));
     const kept = savedStops().length;
     if (kept) box.append(btn('ghost wide', 'Saved stops (' + kept + ')', () => openSaved(null)));
     const imp = btn('ghost wide', 'Open a trip file', () => $('trip-file').click());
@@ -2993,6 +3132,7 @@
     if (mv) opt(moveWords(mv), (mv.home ? '' : 'To ' + mv.name + ', ') + dayLabel(dayDate(trip, mv.day), { weekday: 'long', day: 'numeric', month: 'long' }), () => openPack(trip, mv));
     if (nightsOf(trip)) opt('Where you stay', legsOf(trip).filter((l) => l.name).map((l) => l.name).join(', ') || 'Choose the town for each night', () => openStays(trip));
     opt('Slides', 'Before the trip, or what we did', () => openSlides(trip));
+    if (canInvite() && !follows[trip.id] && !trip.sample) opt('Invite someone', 'A link to see this trip', () => openShare(trip));
     opt('Save a copy', 'A file you can keep or open on another phone', () => exportTrip(trip));
     if (trip.days.some((d) => d.stops.some((x) => !hasLoc(x) && x.kind !== 'travel'))) opt('Find missing map pins', 'Searches for stops without a pin; only clear matches are kept', () => { showToast('Searching\u2026'); locateLater(trip, null, false); });
     opt('Clear all check-offs', 'Puts every stop back to still to do', () => commit(trip, 'Check-offs cleared.', () => trip.days.forEach((d) => d.stops.forEach((s) => { s.status = 'todo'; s.at = null; }))));
@@ -4258,6 +4398,14 @@
     $('sl-copy-ask').addEventListener('click', () => { keepCast(); copyText(slidePromptFor(slTrip), 'Slide request copied.'); });
     $('sl-file').addEventListener('click', () => { keepCast(); saveSlideFile(); });
     $('dlg-cal').addEventListener('close', () => { if (cur.page !== 'list') render(); });
+    $('inv-paste').addEventListener('click', async () => {
+      let text = '';
+      try { text = await navigator.clipboard.readText(); } catch (e) { /* not allowed: use the box */ }
+      if (!text) { $('inv-err').textContent = 'Press and hold in the box, then tap Paste.'; return; }
+      $('inv-link').value = text; useInvite(text);
+    });
+    $('inv-open').addEventListener('click', () => useInvite($('inv-link').value));
+    $('inv-link').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); useInvite($('inv-link').value); } });
     $('trip-file').addEventListener('change', () => { const f = $('trip-file').files[0]; $('trip-file').value = ''; if (f) importTrip(f); });
     wireDaySwipe();
     // A day view left open re-times itself as the clock moves on.
