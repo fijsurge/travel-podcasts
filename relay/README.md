@@ -82,6 +82,12 @@ It uses the same key, `TRIPS_TOKEN`. On each phone the Trips page says *Shared b
 Each phone remembers the version it last synced. When both phones changed a trip, the app merges the two stop by stop
 (where both changed the same detail of the same stop, the phone that syncs second wins), and a stop deleted on either phone stays deleted.
 
+**Inviting someone without the family code:** a trip's **Calendar, slides and more > Invite someone** makes a link to that one trip
+(`shares/<trip id>.json` holds its random key; ops `share.get`, `share.on`, `share.off`). The Worker serves it, read-only, at
+`<Worker address>/trip/<trip id>/<key>`. That address is the only access check, so treat the link as private. It leaves out ratings,
+memories, saved stops, the calendar key, the slides brief and the packing list; notes and addresses are included. **Stop sharing**
+deletes the key. Needs the Worker update (the ping reports `share: true`); until then the app does not offer it.
+
 **Listened episodes** are shared the same way, in one file, `heard.json` (op `heard.sync`, after each trip sync). For each
 episode the newest mark wins. Needs the Worker update; with an older Worker each phone keeps its own (the ping reports `heard: true`).
 

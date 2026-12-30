@@ -3048,7 +3048,7 @@
     }
     m = h.match(/^#\/p\/(.+)$/);
     if (m) { showPlaylist(decodeURIComponent(m[1])); return; }
-    if (/^#\/trips?(\/|$)/.test(h) && window.TPTrips && window.TPTrips.route(h)) return;
+    if (/^#\/(trips?(\/|$)|join\/)/.test(h) && window.TPTrips && window.TPTrips.route(h)) return;
     if (h === '#/library') showLibrary();
     else if (h === '#/search') showSearch();
     else if (h === '#/create') showCreate();

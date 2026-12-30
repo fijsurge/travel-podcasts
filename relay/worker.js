@@ -23,6 +23,11 @@
 // a long random string the app makes; the address is the only thing that grants access, and "Stop the calendar" or
 // "Make a new link" in the app empties the old file. GET only ever serves files under calendars/.
 //
+// Invites (ops "share.get", "share.on", "share.off", and GET /trip/<id>/<key>): a link that lets someone without the
+// family code read one trip. shares/<id>.json holds the trip's long random key; the address is the only thing that grants
+// access, and "Stop sharing" deletes the file. It is read-only, serves that one trip, and leaves out private things
+// (guestCopy): ratings, memories, saved stops, the calendar key, the slides brief and the packing list.
+//
 // Secrets on the Worker (Settings > Variables and Secrets):
 //   FAMILY_CODE   any phrase you choose; the app sends it with every request so strangers cannot use the relay
 //   TRIPS_TOKEN   fine-grained GitHub token for the private trips repository only: Contents and Issues, Read and write.
@@ -335,6 +340,68 @@ async function heardSync(env, data) {
   return reply({ ok: false, error: 'The listened list changed while saving; it will try again.' }, 502);
 }
 
+/* ---------- invites: one trip, read-only, for someone without the family code ---------- */
+const SHARE_KEY = /^[a-f0-9]{32}$/;
+const sharePath = (id) => '/repos/' + TRIPS_REPO + '/contents/shares/' + id + '.json';
+async function shareGet(env, id) { // { key, sha }, { missing } or { error }
+  const r = await gh(env, sharePath(id) + '?ref=main');
+  if (r.status === 404) return { missing: true };
+  if (!r.ok) return { error: r.status };
+  const f = await r.json();
+  let key = '';
+  try { key = String(JSON.parse(fromB64(f.content)).key || ''); } catch (e) { /* unreadable: no key */ }
+  return { key: SHARE_KEY.test(key) ? key : '', sha: f.sha };
+}
+async function shares(env, data) {
+  const id = String(data.id || '');
+  if (!TRIP_ID.test(id)) return reply({ ok: false, error: 'That is not a trip id.' }, 400);
+  const cur = await shareGet(env, id);
+  if (cur.error) return reply({ ok: false, error: keyProblem(cur.error) }, 502);
+  if (data.op === 'share.get') return reply({ ok: true, key: cur.key || '' }, 200);
+  if (data.op === 'share.on') {
+    if (cur.key) return reply({ ok: true, key: cur.key }, 200); // already on: everyone keeps the same link
+    const trip = await tripGet(env, id);
+    if (trip.missing) return reply({ ok: false, error: 'This trip is not synced yet. Try again in a minute.' }, 404);
+    if (trip.error) return reply({ ok: false, error: 'GitHub answered ' + trip.error + '.' }, 502);
+    const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    const body = { message: 'Invite link for trip ' + id, content: toB64(JSON.stringify({ key })), branch: 'main' };
+    if (cur.sha) body.sha = cur.sha;
+    const r = await gh(env, sharePath(id), { method: 'PUT', body: JSON.stringify(body) });
+    if (r.ok) return reply({ ok: true, key }, 200);
+    if (r.status === 409 || r.status === 422) { // the other phone made one at the same moment
+      const again = await shareGet(env, id);
+      if (again.key) return reply({ ok: true, key: again.key }, 200);
+    }
+    return reply({ ok: false, error: 'GitHub refused the invite (' + r.status + ').' }, 502);
+  }
+  if (data.op === 'share.off') {
+    if (cur.missing) return reply({ ok: true }, 200);
+    const r = await gh(env, sharePath(id), { method: 'DELETE', body: JSON.stringify({ message: 'Stop the invite link for trip ' + id, sha: cur.sha, branch: 'main' }) });
+    return r.ok ? reply({ ok: true }, 200) : reply({ ok: false, error: 'GitHub refused to stop the invite (' + r.status + ').' }, 502);
+  }
+  return reply({ ok: false, error: 'Unknown invite request.' }, 400);
+}
+// Only the plan itself, field by field, so anything private added to trips later stays out until it is listed here.
+const GUEST_STOP = ['id', 'name', 'kind', 'time', 'part', 'dur', 'fixed', 'lat', 'lon', 'where', 'notes', 'status', 'at', 'off', 'url', 'book', 'go', 'check'];
+const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o && o[k] !== undefined).map((k) => [k, o[k]]));
+function guestCopy(t) {
+  return Object.assign(pick(t, ['id', 'name', 'start', 'tz', 'created', 'updated', 'checked']), {
+    days: (Array.isArray(t.days) ? t.days : []).map((d) => Object.assign(pick(d, ['id', 'stay']), { stops: ((d && d.stops) || []).map((s) => pick(s, GUEST_STOP)) })),
+  });
+}
+async function guestTrip(env, id, key) {
+  const noStore = { 'Cache-Control': 'no-store' };
+  const gone = () => reply({ ok: false, gone: true, error: 'This invite link has stopped working.' }, 404, noStore);
+  if (!env.TRIPS_TOKEN) return reply({ ok: false, error: 'The relay has no TRIPS_TOKEN secret yet.' }, 501, noStore);
+  const share = await shareGet(env, id);
+  if (share.error) return reply({ ok: false, error: 'Could not read the trip just now.' }, 502, noStore);
+  if (!share.key || !same(share.key, key)) return gone();
+  const g = await tripGet(env, id);
+  if (g.missing) return gone();
+  if (g.error) return reply({ ok: false, error: 'Could not read the trip just now.' }, 502, noStore);
+  return reply({ ok: true, trip: guestCopy(g.trip), sha: g.sha }, 200, noStore);
+}
+
 /* ---------- calendars: .ics files in the private repository, served to subscribed calendar apps ---------- */
 const calPath = (key) => '/repos/' + TRIPS_REPO + '/contents/calendars/' + key + '.ics';
 async function calPut(env, data) {
@@ -535,6 +602,8 @@ export default {
     if (req.method === 'GET' || req.method === 'HEAD') {
       const m = new URL(req.url).pathname.match(/^\/cal\/([a-z0-9]{24,48})\.ics$/);
       if (m) return calFeed(env, m[1]);
+      const g = new URL(req.url).pathname.match(/^\/trip\/([a-z0-9]{6,40})\/([a-f0-9]{32})$/i);
+      if (g) return guestTrip(env, g[1], g[2]);
     }
     if (req.method !== 'POST') return reply({ ok: true, service: 'travel-podcasts relay' }, 200);
 
@@ -552,13 +621,14 @@ export default {
       const r = await gh(env, '/repos/' + TRIPS_REPO + '/issues?per_page=1');
       if (!r.ok) return reply({ ok: false, error: keyProblem(r.status) }, 502);
     }
-    if (data && data.ping) return reply({ ok: true, message: 'Connected.', keyTested: !!data.test, feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, slides: !!env.TRIPS_TOKEN, calendar: !!env.TRIPS_TOKEN, google: gReady(env), maps: true, heard: true }, 200);
+    if (data && data.ping) return reply({ ok: true, message: 'Connected.', keyTested: !!data.test, feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, slides: !!env.TRIPS_TOKEN, calendar: !!env.TRIPS_TOKEN, google: gReady(env), maps: true, heard: true, share: true }, 200);
     if (data && data.op === 'maps.resolve') {
       const url = await resolveMaps(data.url);
       return url ? reply({ ok: true, url }, 200) : reply({ ok: false, error: 'Could not open that Google Maps link.' }, 400);
     }
     if (data && typeof data.op === 'string' && data.op.startsWith('trips.')) return trips(env, data);
     if (data && typeof data.op === 'string' && data.op.startsWith('ask.')) return asks(env, data);
+    if (data && typeof data.op === 'string' && data.op.startsWith('share.')) return shares(env, data);
     if (data && data.op === 'heard.sync') return heardSync(env, data);
     if (data && data.op === 'cal.put') return calPut(env, data);
     if (data && data.op === 'gcal.sync') return gcalSync(env, data);

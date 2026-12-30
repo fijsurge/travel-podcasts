@@ -26,6 +26,9 @@ setup for a long drive.
 The **Trips** tab holds trips: days, each a list of stops (sights, meals, bookings, travel). A stop can have a clock
 time or just "morning/afternoon/evening", a length, a map pin, and a **Booked** mark for times that can't move.
 Each kind has its own colour and icon everywhere; a reserved dinner is a meal marked Booked.
+- **Invite someone:** on a trip, tap **Calendar, slides and more**, then **Invite someone**. Send them the link. They need no code, and see
+  only that trip. Your changes reach their phone; theirs stay on it. **Stop sharing** ends the link. (Needs the relay.)
+  On an iPhone with the app on the Home Screen: copy the link, open the app, then **Trips > Use an invite link**.
 - **The trip page** has one card for each day. Calendar, slides, checks and backups are under **Calendar, slides and more**.
 - **How far along you are:** once the trip starts, a card at the top of the trip page says where you are ("Galway, night 2 of 3"), shows the
   places you stay as a path, names the next move, and counts what you have visited so far. Tap **Day 5** to see "Day 5 of 10".

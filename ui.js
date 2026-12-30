@@ -30,7 +30,7 @@
     [/saved stop|another trip/i, 'bookmark'],
     [/calendar file|apple calendar|google calendar|add to calendar/i, 'calendar-plus'],
     [/subscribe/i, 'calendar-sync'], [/stop the calendar/i, 'calendar-x'], [/^calendar/i, 'calendar'],
-    [/new link/i, 'link'], [/^copy|copied/i, 'copy'],
+    [/new link|invite link/i, 'link'], [/^invite/i, 'share-2'], [/^copy|copied/i, 'copy'],
     [/^(send|sending)/i, 'send'], [/report a problem|^report/i, 'flag'],
     [/ask claude|ask for something different|bring in an itinerary|import an itinerary|make episodes/i, 'sparkles'],
     [/check places|checking places/i, 'badge-check'],
