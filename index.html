@@ -361,6 +361,37 @@
 </dialog>
 
 <!-- Name -->
+<dialog id="dlg-me">
+  <form method="dialog" class="sheet">
+    <h2>What is your name?</h2>
+    <p class="fine">It shows on what you add to a shared trip.</p>
+    <label class="field">Your name
+      <input id="me-name" type="text" maxlength="30" autocomplete="given-name">
+    </label>
+    <button class="primary wide" id="me-save" value="save">Save</button>
+    <button class="ghost wide" value="close">Not now</button>
+  </form>
+</dialog>
+
+<dialog id="dlg-act">
+  <form method="dialog" class="sheet" autocomplete="off">
+    <h2>What did you do?</h2>
+    <p class="fine">For when you did something different from the plan.</p>
+    <label class="field">Name of the place or activity
+      <input id="act-name" type="text" maxlength="80" placeholder="Shopping on Grafton Street">
+    </label>
+    <label class="field">What kind?
+      <select id="act-kind"></select>
+    </label>
+    <label class="field">Time (optional)
+      <input id="act-time" type="time" data-mic="off">
+    </label>
+    <p class="error" id="act-err" role="alert" hidden></p>
+    <button class="primary wide" id="act-save" type="button">Save</button>
+    <button class="ghost wide" value="close">Cancel</button>
+  </form>
+</dialog>
+
 <dialog id="dlg-invite">
   <form method="dialog" class="sheet">
     <h2>Use an invite link</h2>
@@ -430,7 +461,11 @@
   <form method="dialog" class="sheet">
     <h2>Settings</h2>
     <p class="fine">Saved on this phone only.</p>
-    <h3 class="sec first">Reading</h3>
+    <label class="field">Your name
+      <input id="set-name" type="text" maxlength="30" autocomplete="given-name">
+    </label>
+    <p class="fine">It shows on what you add to a shared trip.</p>
+    <h3 class="sec">Reading</h3>
     <div class="read-row">
       <label class="field">Text size
         <select id="rd-size">

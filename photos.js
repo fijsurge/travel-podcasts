@@ -1,5 +1,5 @@
-/* Photos added to stops. They stay on the phone that added them (IndexedDB), never in the trip itself, so they are not
- * sent to the relay or the other phone. Each is { id, stop, at, blob }, found by its stop's id.
+/* Photos on stops, kept on this phone (IndexedDB), never in the trip itself. Each is { id, stop, at, blob }, found by its
+ * stop's id. trips.js sends the shared ones to the group (runPosts) and keeps the group's here too, marked from: true.
  * Also makes the photo file for slides: one PDF, a photo to a page, each with a heading (NotebookLM reads it as one source).
  * Exposes window.TPPhotos. */
 (() => {
@@ -41,6 +41,9 @@
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // ask the phone not to clear them
     return p;
   }
+  const get = (id) => run('readonly', (s) => s.get(id));
+  const put = (p) => run('readwrite', (s) => s.put(p));
+  const ids = () => run('readonly', (s) => s.getAllKeys());
   const remove = (id) => run('readwrite', (s) => s.delete(id));
   // Photos whose stop is gone wait 60 days (the stop or its trip may be brought back), then go.
   async function sweep(ids) {
@@ -94,5 +97,5 @@
     put('trailer\n<< /Size ' + size + ' /Root 1 0 R >>\nstartxref\n' + start + '\n%%EOF\n');
     return new Blob(parts, { type: 'application/pdf' });
   }
-  window.TPPhotos = { MAX, list, forStops, add, remove, sweep, pdf };
+  window.TPPhotos = { MAX, list, forStops, get, put, ids, add, remove, sweep, pdf };
 })();

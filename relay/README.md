@@ -83,10 +83,18 @@ Each phone remembers the version it last synced. When both phones changed a trip
 (where both changed the same detail of the same stop, the phone that syncs second wins), and a stop deleted on either phone stays deleted.
 
 **Inviting someone without the family code:** a trip's **Calendar, slides and more > Invite someone** makes a link to that one trip
-(`shares/<trip id>.json` holds its random key; ops `share.get`, `share.on`, `share.off`). The Worker serves it, read-only, at
-`<Worker address>/trip/<trip id>/<key>`. That address is the only access check, so treat the link as private. It leaves out ratings,
-memories, saved stops, the calendar key, the slides brief and the packing list; notes and addresses are included. **Stop sharing**
+(`shares/<trip id>.json` holds its random key; ops `share.get`, `share.on`, `share.off`). The Worker serves it at
+`<Worker address>/trip/<trip id>/<key>`. That address is the only access check, so treat the link as private. It leaves out
+private memories, saved stops, the calendar key, the slides brief and the packing list; notes and addresses are included. **Stop sharing**
 deletes the key. Needs the Worker update (the ping reports `share: true`); until then the app does not offer it.
+
+**What guests send** goes by POST to that same address (never past it to the rest of the Worker). Each phone has a secret key; only its hash is
+stored, and a guest can change only what that phone added.
+- `posts/<trip id>.json` lists shared photos, memories, ratings and activities; `photos/<trip id>/` holds the photos (about 300 KB each, at most
+  400 a trip). A removed photo is deleted, but stays in the repository's history.
+- A guest's stop goes into the trip file with `by` (the name) and `byId` (that phone).
+- `ideas.json` lists guests' ideas. Each is a `trip-request` issue; the family sees Claude's answer only once the guest sends it on.
+  At most 4 waiting for each guest.
 
 **Listened episodes** are shared the same way, in one file, `heard.json` (op `heard.sync`, after each trip sync). For each
 episode the newest mark wins. Needs the Worker update; with an older Worker each phone keeps its own (the ping reports `heard: true`).

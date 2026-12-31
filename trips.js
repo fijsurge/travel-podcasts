@@ -84,6 +84,10 @@
       ...(s.cal === 'in' || s.cal === 'out' ? { cal: s.cal } : {}), // in or out of the trip calendar, whatever its rule says
       ...(s.keep === true ? { keep: true } : {}), // saved for another trip (openSaved)
       ...(rate.length ? { rate } : {}),
+      ...(normRate(s.theirs).length ? { theirs: normRate(s.theirs) } : {}), // on a guest's phone: the family's rating
+      ...(typeof s.by === 'string' && s.by.trim() ? { by: s.by.trim().slice(0, 30) } : {}), // the guest who added this stop
+      ...(/^[a-f0-9]{20}$/.test(s.byId || '') ? { byId: s.byId } : {}),
+      ...(Array.isArray(s.aka) && s.aka.length ? { aka: [...new Set(s.aka.map(String))].slice(0, 20) } : {}), // stops put together with this one (foldStop)
       ...(memo ? { memo } : {}),
       ...(num(s.off) != null ? { off: s.off } : {}), // minutes the phone's clock was ahead of UTC when it was ticked, so `at` reads right back home
     };
@@ -398,7 +402,7 @@
       if (op.type === 'remove') { trip.days[f.d].stops.splice(f.i, 1); return; }
       if (op.type === 'edit') {
         const from = editBase(f.s, op.set);
-        const keep = { id: f.s.id, status: f.s.status, at: f.s.at, rate: from.rate, memo: f.s.memo }; // only people rate places and write memories
+        const keep = { id: f.s.id, status: f.s.status, at: f.s.at, rate: from.rate, memo: f.s.memo, by: f.s.by, byId: f.s.byId, aka: f.s.aka }; // only people rate places and write memories
         delete f.s.rate;
         Object.assign(f.s, normStop(Object.assign({}, from, op.set || {}, keep)));
         return;
@@ -464,6 +468,16 @@
   function mergeTrips(base, local, remote) {
     base = base || remote;
     const out = clone(remote);
+    // The other phone put two stops together: what was written here on the one that went moves to the one that stayed.
+    if (remote.days.some((d) => d.stops.some((r) => r.aka))) local = clone(local);
+    const at = (t, id) => t.days.flatMap((d) => d.stops).find((x) => x.id === id);
+    remote.days.forEach((d) => d.stops.forEach((r) => (r.aka || []).forEach((id) => {
+      const gone = at(local, id), keep = at(local, r.id), was = at(base, id); if (!gone || !keep || at(remote, id)) return;
+      const to = at(local, r.id), had = memosOf(was), there = memosOf(r).concat(memosOf(to));
+      const memo = memosOf(gone).filter((t) => !had.includes(t) && !there.includes(t)); if (memo.length) to.memo = joinMemos(memosOf(to).concat(memo));
+      if (gone.rate && asText(gone.rate) !== asText(was && was.rate)) to.rate = [...new Set((to.rate || []).concat(gone.rate))];
+      if (gone.status === 'done' && to.status === 'todo') Object.assign(to, { status: 'done', at: gone.at }, gone.off != null ? { off: gone.off } : {});
+    })));
     ['name', 'start', 'tz', 'cal', 'brief', 'checked', 'checkAsked'].forEach((f) => { if (asText(local[f]) !== asText(base[f])) { if (local[f] === undefined) delete out[f]; else out[f] = clone(local[f]); } });
     // Both phones may tick the packing list on the same evening: keep what each one ticked, added or removed.
     if (asText(local.pack) !== asText(base.pack)) {
@@ -530,8 +544,8 @@
 
   /* ---------- invites: a trip someone else shared with this phone by a link, with no family code ----------
    * tp.follow remembers, for each trip, where it comes from ({ relay, key }) and the copy last received (sha, base).
-   * Updates come in and are merged around what changed here; nothing ever goes back, so ticks, ratings and edits on a
-   * guest's phone stay on it. The entry outlives deleting the trip, so bringing the trip back resumes the updates. */
+   * Updates come in and are merged around what changed here. Stops the guest adds go back (sendStops), and photos,
+   * memories and ratings (runPosts); ticks and changes to other stops stay on the guest's phone. The entry outlives deleting the trip, so bringing the trip back resumes the updates. */
   let follows = store.get('tp.follow', {}) || {};
   const saveFollows = () => store.set('tp.follow', follows);
   const canInvite = () => T.relayReady() && store.get('tp.share.ok', false) === true;
@@ -547,7 +561,7 @@
     let d = null; try { d = await r.json(); } catch (e) { /* not json */ }
     if (d && d.gone) return { gone: true };
     if (!r.ok || !d || !d.trip || d.trip.id !== id || !Array.isArray(d.trip.days)) throw new Error((d && d.error) || 'Could not open that trip just now.');
-    return { sha: d.sha, trip: normTrip(d.trip) };
+    return { sha: d.sha, trip: normTrip(d.trip), posts: !!d.posts };
   }
   let followBusy = false;
   async function runFollows() {
@@ -557,18 +571,20 @@
     for (const id of Object.keys(follows)) {
       if (!tripById(id)) continue;
       const f = follows[id];
-      try {
-        const d = await fetchInvite(id, f);
-        if (dialogOpen()) { syncSoon(4000); break; } // a form opened meanwhile: leave the trip under it alone
-        const now = tripById(id); // looked up again: it may have changed here while waiting
-        if (!now || follows[id] !== f) continue;
-        f.gone = !!d.gone;
-        if (!d.gone) {
-          if (d.sha !== f.sha) { replaceLocal(mergeTrips(JSON.parse(f.base), now, d.trip)); f.sha = d.sha; f.base = asText(d.trip); changed = true; }
-          f.at = Date.now();
-        }
-        f.off = false;
-      } catch (e) { f.off = true; }
+      for (let again = 0; again < 2; again++) {
+        let sent = false;
+        try {
+          const d = await fetchInvite(id, f);
+          if (dialogOpen()) { syncSoon(4000); break; } // a form opened meanwhile: leave the trip under it alone
+          if (d.gone) { f.gone = true; f.off = false; break; }
+          const now = tripById(id); // looked up again: it may have changed here while waiting
+          if (!now || follows[id] !== f) break;
+          f.gone = false; f.off = false; f.posts = d.posts; f.at = Date.now();
+          if (d.sha !== f.sha) { replaceLocal(mergeTrips(baseWithOurs(f, now, d.trip), now, d.trip)); f.sha = d.sha; f.base = asText(d.trip); changed = true; }
+          if (f.posts) sent = await sendStops(id, f);
+        } catch (e) { f.off = true; }
+        if (!sent) break; // sent something: fetch once more, so it counts as known
+      }
     }
     saveFollows(); followBusy = false;
     if (changed && tripsVisible() && !dialogOpen()) render(); else drawSync();
@@ -576,7 +592,7 @@
   function followText(f) {
     if (f.gone) return 'This invite has stopped. You keep your copy.';
     if (f.off || !T.online()) return 'Shared with you. It updates when you are back online.';
-    return 'Shared with you. New plans show up here. Your changes stay on this phone.';
+    return f.posts ? 'Shared with you. The group sees what you add. Other changes stay on this phone.' : 'Shared with you. New plans show up here. Your changes stay on this phone.';
   }
   // Tapping an invite link (or pasting it): show which trip it is, then add it.
   async function openInvite(inv, link) {
@@ -606,9 +622,9 @@
     optRow(box, 'plus', 'Add this trip', 'You see the plan and any changes to it', () => {
       const f = follows[t.id], mine = tripById(t.id);
       // Followed before (here or in Recently deleted): keep what was changed here. Any other copy, say from a file, makes way.
-      if (mine && f) replaceLocal(mergeTrips(JSON.parse(f.base), mine, t));
+      if (mine && f) replaceLocal(mergeTrips(baseWithOurs(f, mine, t), mine, t));
       else { if (mine) toBin(mine); replaceLocal(t); }
-      follows[t.id] = { relay: inv.relay, key: inv.key, sha: d.sha, base: asText(t), at: Date.now() }; saveFollows();
+      follows[t.id] = { relay: inv.relay, key: inv.key, sha: d.sha, base: asText(t), at: Date.now(), posts: d.posts, mine: (f && f.mine) || [], old: f ? f.old : [], oldKept: !!(f && f.oldKept) }; saveFollows();
       showToast('Added "' + t.name + '".');
       go();
     });
@@ -633,7 +649,7 @@
     };
     const draw = (key) => {
       box.textContent = '';
-      box.append(mk('p', 'fine', 'Anyone with the link can see this trip, with its notes and addresses.'), mk('p', 'fine', 'They cannot change your trip. They do not see your ratings or memories.'));
+      box.append(mk('p', 'fine', 'Anyone with the link can see this trip, with its notes and addresses.'), mk('p', 'fine', 'They see ratings, and shared photos and memories. Private ones stay hidden.'), mk('p', 'fine', 'They can add stops, photos and memories. They cannot change your stops.'));
       if (!key) { optRow(box, 'link', 'Make an invite link', 'No code needed', () => ask('share.on', 'Making the link\u2026')); return; }
       const url = inviteLink(trip.id, key);
       if (navigator.share) optRow(box, 'send', 'Send the link', 'In a message or email', () => navigator.share({ title: trip.name, text: 'See our trip, ' + trip.name + ':', url }).catch(() => {}));
@@ -642,6 +658,370 @@
     };
     if (!$('dlg-sact').open) $('dlg-sact').showModal();
     ask('share.get', 'One moment\u2026');
+  }
+
+  /* ---------- the group: photos, memories and guests' ratings that everyone on a trip sees ----------
+   * tp.posts keeps, for each trip, the list last received (items) and what this phone still has to send (out). Private
+   * things are not here: a private memory is stop.memo, a private photo is only in photos.js. tp.me is this phone's name
+   * and a secret key, so the relay knows what it added. hold: a draft in the open sheet, not sent until it closes. */
+  const hex32 = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const me = Object.assign({ key: '', name: '' }, store.get('tp.me', {}) || {});
+  if (!/^[a-f0-9]{32}$/.test(me.key)) { me.key = hex32(); store.set('tp.me', me); }
+  let shared = store.get('tp.posts', {}) || {}, postMap = null;
+  Object.values(shared).forEach((g) => (g.out || []).forEach((o) => { delete o.hold; })); // the app closed mid-sheet: keep the draft
+  const saveShared = () => { postMap = null; store.set('tp.posts', shared); };
+  const groupOf = (id) => (shared[id] = shared[id] || { items: [], out: [], got: [] });
+  const postId = (kind) => ({ memo: 'm', rate: 'r', photo: 'p', act: 'a' }[kind]) + Date.now().toString(36) + hex32().slice(0, 8);
+  function canPost(trip) {
+    const f = follows[trip.id];
+    return f ? !!f.posts && !f.gone : T.relayReady() && store.get('tp.posts.ok', false) === true && !!syncRecs[trip.id];
+  }
+  // What to show at a stop: the group's list with this phone's unsent changes on top, oldest first.
+  function postsAt(stop, kind) {
+    if (!postMap) {
+      postMap = new Map();
+      const alias = new Map(trips.flatMap((t) => t.days.flatMap((d) => d.stops.flatMap((s) => (s.aka || []).map((id) => [id, s.id])))));
+      Object.values(shared).forEach((g) => {
+        const all = new Map(g.items.map((p) => [p.id, p]));
+        g.out.forEach((o) => { if (o.op === 'del') all.delete(o.id); else all.set(o.id, Object.assign({ name: me.name }, all.get(o.id), { id: o.id, stop: o.stop, kind: o.kind, text: o.text, at: o.at, time: o.time, what: o.what, mine: true, anon: o.anon })); });
+        [...all.values()].sort((a, b) => a.at - b.at).forEach((p) => { const id = alias.get(p.stop) || p.stop; postMap.set(id, (postMap.get(id) || []).concat(p)); });
+      });
+    }
+    return (postMap.get(stop) || []).filter((p) => p.kind === kind);
+  }
+  window.addEventListener('tp-trips', () => { postMap = null; }); // stops may have been put together, or apart again
+  const photosAt = async (s) => (await Promise.all([s.id, ...(s.aka || [])].map((id) => P.list(id)))).flat().sort((a, b) => a.at - b.at);
+
+  /* Two stops for the same place, say one you planned and one a guest added: foldStop puts them together. The one that
+   * stays remembers the other's id (aka), so its photos and memories are found there on every phone. */
+  const nameKey = (s) => plain(s.name.replace(/['\u2019]/g, ''));
+  function samePlace(a, b) {
+    if (a.kind === 'travel' || b.kind === 'travel' || (hasLoc(a) && hasLoc(b) && metres(a, b) > 400)) return false;
+    const x = nameKey(a), y = nameKey(b); if (x.length < 3 || y.length < 3) return x === y;
+    return x === y || (x + ' ').startsWith(y + ' ') || (y + ' ').startsWith(x + ' ') || (Math.min(x.length, y.length) > 5 && editDist(x, y) <= 1);
+  }
+  const twins = (trip) => trip.days.flatMap((d, di) => d.stops.flatMap((s) => { const k = s.by && d.stops.find((x) => x !== s && !x.by && samePlace(x, s)); return k ? [{ di, keep: k, gone: s }] : []; }));
+  function foldStop(trip, keepId, goneId) {
+    const a = findStop(trip, keepId), b = findStop(trip, goneId); if (!a || !b || keepId === goneId) return;
+    const k = a.s, g = b.s, memos = memosOf(k).concat(memosOf(g).filter((t) => !memosOf(k).includes(t)));
+    if (memos.length) k.memo = joinMemos(memos);
+    if (g.rate) k.rate = (k.rate || []).concat(g.rate.filter((e) => !(k.rate || []).includes(e))).slice(0, RATE_MAX);
+    if (g.notes && !k.notes.includes(g.notes)) k.notes = (k.notes ? k.notes + '\n' : '') + g.notes;
+    if (!hasLoc(k) && hasLoc(g)) { k.lat = g.lat; k.lon = g.lon; }
+    ['where', 'url', 'time'].forEach((f) => { if (!k[f] && g[f] && !(f === 'time' && (k.part || a.d !== b.d))) k[f] = g[f]; });
+    if (g.status === 'done' && k.status !== 'done') { k.status = 'done'; k.at = g.at; if (g.off != null) k.off = g.off; }
+    k.aka = [...new Set([...(k.aka || []), g.id, ...(g.aka || [])])];
+    trip.days[b.d].stops = trip.days[b.d].stops.filter((x) => x.id !== goneId);
+  }
+  function fold(trip, keep, gone) { cur.pick = null; commit(trip, gone.name + ' is one stop now.', () => foldStop(trip, keep.id, gone.id)); }
+  function openTwins(trip) {
+    $('sact-title').textContent = 'In the plan twice?';
+    const box = $('sact-opts'); box.textContent = '';
+    box.append(mk('p', 'fine', 'Tap one to make it a single stop. Photos, memories and ratings stay.'));
+    twins(trip).forEach(({ di, keep, gone }) => optRow(box, 'layers', 'Put ' + keep.name + ' together', dayLabel(dayDate(trip, di)) + ', added by you and ' + gone.by, () => { $('dlg-sact').close(); fold(trip, keep, gone); }));
+    showSact();
+  }
+  function openFold(trip, di, s) {
+    $('sact-title').textContent = 'Put two stops together';
+    const box = $('sact-opts'); box.textContent = '';
+    box.append(mk('p', 'fine', 'Which stop is the same place as ' + s.name + '? That one stays in the plan.'));
+    const all = trip.days.flatMap((d, i) => d.stops.filter((x) => x.id !== s.id && x.kind !== 'travel').map((x) => ({ x, i })));
+    all.sort((a, b) => samePlace(b.x, s) - samePlace(a.x, s) || Math.abs(a.i - di) - Math.abs(b.i - di));
+    all.slice(0, 30).forEach(({ x, i }) => optRow(box, KINDS[lookOf(x)].icon, x.name, KINDS[lookOf(x)].label + ', ' + dayLabel(dayDate(trip, i)), () => { $('dlg-sact').close(); fold(trip, x, s); }));
+    showSact();
+  }
+  const allMemos = (s) => memosOf(s).concat(postsAt(s.id, 'memo').map((p) => p.text));
+  const byline = (p) => (p.anon ? '' : p.mine ? 'Added by you' : p.name ? 'Added by ' + p.name : '');
+  function queuePost(trip, o) {
+    const g = groupOf(trip.id);
+    g.out = g.out.filter((x) => x.id !== o.id).concat(o); saveShared();
+  }
+  function dropPost(trip, id) { const g = groupOf(trip.id); g.out = g.out.filter((x) => x.id !== id); saveShared(); }
+  // A guest's rating stays on the stop, as before; the group gets a copy.
+  function shareRate(trip, s) {
+    if (!follows[trip.id]) return;
+    const was = postsAt(s.id, 'rate').find((p) => p.mine), text = (s.rate || []).join(' ');
+    if (text === (was ? was.text : '')) return;
+    if (text) queuePost(trip, { op: 'add', id: was ? was.id : postId('rate'), stop: s.id, kind: 'rate', text, at: was ? was.at : Date.now() });
+    else queuePost(trip, { op: 'del', id: was.id });
+  }
+  async function postCall(trip, data, b64) {
+    const f = follows[trip.id], r = store.get('tp.relay', {}) || {};
+    const head = Object.assign({ me: me.key, name: me.name, trip: trip.id }, data);
+    return fetch(f ? f.relay + '/trip/' + trip.id + '/' + f.key : T.relayUrl(), {
+      method: 'POST', headers: Object.assign({ 'Content-Type': 'text/plain' }, f ? {} : { 'X-Family-Code': String(r.code || '').trim() }),
+      body: b64 ? 'TPPHOTO ' + JSON.stringify(head) + '\n' + b64 : JSON.stringify(head),
+    });
+  }
+  const blobB64 = (blob) => new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result).split(',')[1] || ''); f.onerror = () => rej(f.error); f.readAsDataURL(blob); });
+  // The group's copy is smaller, so it sends quickly on mobile data.
+  async function photoForGroup(blob) {
+    for (const [side, q] of [[1600, 0.8], [1200, 0.75], [900, 0.6]]) {
+      const small = await shrinkImage(new File([blob], 'photo.jpg', { type: blob.type }), side, q);
+      if (small && small.blob.size < 900 * 1024) return blobB64(small.blob);
+    }
+    return '';
+  }
+  // What was on this phone before sharing began is only shared if you say so (openShareOld).
+  async function noteOld(trip, g) {
+    if (g.old) return;
+    const stops = trip.days.flatMap((d) => d.stops), pics = await P.forStops(stops.map((s) => s.id));
+    const guest = !!follows[trip.id];
+    g.old = { photos: [...pics.values()].flat().filter((p) => !p.from && !g.out.some((o) => o.id === p.id)).map((p) => p.id),
+      memos: guest ? stops.filter((s) => s.memo).map((s) => s.id) : [], rates: guest ? stops.filter((s) => s.rate).map((s) => s.id) : [] };
+    saveShared();
+  }
+  let postBusy = false;
+  async function runPosts() {
+    if (postBusy || !T.online() || dialogOpen()) return;
+    postBusy = true;
+    let changed = false, more = false;
+    try {
+      for (const trip of trips.slice()) {
+        if (!canPost(trip)) continue;
+        const g = groupOf(trip.id), f = follows[trip.id], here = tripsVisible() && cur.page !== 'list' && cur.id === trip.id;
+        const near = todayISO() >= addDays(trip.start, -7) && todayISO() <= addDays(trip.start, trip.days.length + 30);
+        if (!g.old) { await noteOld(trip, g); changed = true; }
+        if (!here && !g.out.some((o) => !o.hold) && g.at && Date.now() - g.at < (near ? 5 : 60) * 60000) continue;
+        const was = asText(g.items); let list = null, stuck = false;
+        for (const o of g.out.slice()) {
+          if (o.hold || !g.out.includes(o)) continue;
+          let b64 = '';
+          if (o.op === 'add' && o.kind === 'photo') {
+            const rec = await P.get(o.id); b64 = rec ? await photoForGroup(rec.blob) : '';
+            if (!b64) { dropPost(trip, o.id); continue; }
+          }
+          const { op, hold, ...rest } = o, r = await postCall(trip, Object.assign({ op: 'posts.' + op }, rest), b64);
+          let d = null; try { d = await r.json(); } catch (e) { /* not json */ }
+          if (d && d.gone && f) { f.gone = true; saveFollows(); stuck = true; break; }
+          const sent = g.out.includes(o); // changed again while sending: the newer one goes next time
+          if (r.ok && d && d.ok) { list = d.posts; if (sent) dropPost(trip, o.id); continue; }
+          if ([400, 403, 413, 415].includes(r.status) && sent) { // never going to work: a memory goes back to being private
+            dropPost(trip, o.id);
+            const at = o.op === 'add' && o.kind === 'memo' && !g.items.some((p) => p.id === o.id) && findStop(tripById(trip.id) || trip, o.stop);
+            if (at) { at.s.memo = joinMemos(memosOf(at.s).concat(o.text)); save(tripById(trip.id)); }
+            showToast((d && d.error) || 'That could not be shared. It is still on this phone.'); continue;
+          }
+          stuck = true; break; // busy: try again with the next sync
+        }
+        if (stuck) continue;
+        if (!list) {
+          const r = await postCall(trip, { op: 'posts.list' }), d = await r.json();
+          if (d.gone && f) { f.gone = true; saveFollows(); continue; }
+          if (!r.ok || !d.ok) continue;
+          list = d.posts;
+        }
+        if (canIdea(trip) && (g.ideas || []).some((x) => !x.done)) { try { if (await loadIdeas(trip)) changed = true; } catch (e) { /* next time */ } }
+        const known = new Set(g.items.map((p) => p.id)), fresh = g.at ? list.filter((p) => !p.mine && !known.has(p.id)) : [];
+        g.items = list; g.at = Date.now(); saveShared();
+        if (asText(list) !== was) changed = true;
+        if (fresh.length) showToast(postNews(fresh));
+        // Photos the group removed leave this phone; new ones are kept here, so they show offline too.
+        const live = new Set(list.filter((p) => p.kind === 'photo').map((p) => p.id));
+        for (const id of (g.got || []).filter((x) => !live.has(x))) { await P.remove(id); g.got = g.got.filter((x) => x !== id); }
+        const have = new Set(await P.ids()), want = list.filter((p) => p.kind === 'photo' && !have.has(p.id) && !g.out.some((o) => o.id === p.id));
+        for (const p of want.slice(0, 12)) {
+          const r = await postCall(trip, { op: 'posts.photo', id: p.id });
+          if (!r.ok) continue;
+          await P.put({ id: p.id, stop: p.stop, at: p.at, blob: await r.blob(), from: true });
+          g.got = (g.got || []).concat(p.id); changed = true;
+        }
+        if (want.length > 12) more = true;
+        saveShared();
+      }
+    } catch (e) { /* no signal, or no storage: tried again with the next sync */ }
+    postBusy = false;
+    if (changed && tripsVisible() && !dialogOpen()) render();
+    if (more) syncSoon(3000);
+  }
+  function postNews(list) {
+    const who = [...new Set(list.map((p) => p.name).filter(Boolean))], n = (k) => list.filter((p) => p.kind === k).length;
+    const what = [n('photo') && plural(n('photo'), 'photo'), n('memo') && (n('memo') === 1 ? '1 memory' : n('memo') + ' memories'), n('rate') && plural(n('rate'), 'rating'), n('act') && (n('act') === 1 ? '1 activity' : n('act') + ' activities')].filter(Boolean);
+    const name = who.length === 1 ? who[0] : 'Your group';
+    return name.charAt(0).toUpperCase() + name.slice(1) + ' added ' + what.join(', ').replace(/, ([^,]*)$/, ' and $1') + '.';
+  }
+  // Asked once, before the first thing you add to a shared trip. Settings changes it.
+  let nameAsked = false;
+  const needName = (trip) => canPost(trip) && !me.name && !nameAsked;
+  function askName(next) {
+    nameAsked = true; $('me-name').value = '';
+    const d = $('dlg-me'); d.returnValue = '';
+    d.addEventListener('close', () => { if (d.returnValue === 'save') setName($('me-name').value); next(); }, { once: true });
+    d.showModal();
+  }
+  function setName(v) { me.name = String(v || '').replace(/\s+/g, ' ').trim().slice(0, 30); store.set('tp.me', me); Object.values(shared).forEach((g) => { g.at = g.at && 1; }); saveShared(); syncSoon(500); }
+  // Everything the group added, by stop.
+  function groupStops(trip) {
+    return trip.days.flatMap((d, di) => d.stops.concat(actsOf(d)).map((s) => ({ s, di, photos: postsAt(s.id, 'photo'), memos: postsAt(s.id, 'memo') }))).filter((x) => x.photos.length || x.memos.length);
+  }
+  const countWords = (p, m) => [p && plural(p, 'photo'), m && (m === 1 ? '1 memory' : m + ' memories')].filter(Boolean).join(' and ');
+  function openGroup(trip) {
+    $('sact-title').textContent = 'Photos and memories';
+    const box = $('sact-opts'); box.textContent = '';
+    box.append(mk('p', 'fine', 'Tap a stop to see them.'));
+    groupStops(trip).forEach(({ s, di, photos, memos }) => {
+      const who = [...new Set(photos.concat(memos).map((p) => (p.anon ? '' : p.mine ? 'you' : p.name)).filter(Boolean))];
+      optRow(box, KINDS[lookOf(s)].icon, s.name, countWords(photos.length, memos.length) + (who.length ? ', by ' + who.join(' and ') : ''), () => (s.act ? openAct : openStopActs)(trip, di, s));
+    });
+    showSact();
+  }
+  // Things added before this trip was shared this way: nothing is sent until you tap.
+  function oldLeft(trip) {
+    const g = shared[trip.id]; if (!g || !g.old || !canPost(trip)) return null;
+    const stops = new Map(trip.days.flatMap((d) => d.stops).map((s) => [s.id, s]));
+    const o = { photos: g.old.photos, memos: g.old.memos.filter((id) => stops.get(id) && stops.get(id).memo), rates: g.old.rates.filter((id) => stops.get(id) && stops.get(id).rate && !postsAt(id, 'rate').some((p) => p.mine)), stops: oldStops(trip) };
+    return o.photos.length || o.memos.length || o.rates.length || o.stops.length ? o : null;
+  }
+  const oldStops = (trip) => { const f = follows[trip.id]; return f && f.old && !f.oldKept ? f.old.filter((id) => findStop(trip, id)) : []; };
+  const oldWords = (o) => [o.stops.length && plural(o.stops.length, 'stop'), o.photos.length && plural(o.photos.length, 'photo'), o.memos.length && (o.memos.length === 1 ? 'memories at 1 stop' : 'memories at ' + o.memos.length + ' stops'), o.rates.length && plural(o.rates.length, 'rating')].filter(Boolean).join(', ');
+  function openShareOld(trip) {
+    if (needName(trip)) return askName(() => openShareOld(trip));
+    const o = oldLeft(trip); if (!o) return undefined;
+    const g = groupOf(trip.id), f = follows[trip.id];
+    $('sact-title').textContent = 'Share what you added?';
+    const box = $('sact-opts'); box.textContent = '';
+    box.append(mk('p', 'fine', 'Only this phone has these: ' + oldWords(o) + '.'), mk('p', 'fine', 'If you share them, everyone on the trip sees them.'));
+    const twin = o.stops.map((id) => { const x = findStop(trip, id), k = x && trip.days[x.d].stops.find((y) => !o.stops.includes(y.id) && samePlace(y, x.s)); return k ? { gone: id, keep: k.id, name: k.name } : null; }).filter(Boolean);
+    twin.forEach((t) => box.append(mk('p', 'fine', t.name + ' is already in the plan. Yours goes together with it.')));
+    const end = (text) => { g.old = { photos: [], memos: [], rates: [] }; saveShared(); saveFollows(); $('dlg-sact').close(); showToast(text); render(); syncSoon(300); };
+    optRow(box, 'share-2', 'Share them', 'With everyone on this trip', async () => {
+      const recs = (await Promise.all(o.photos.map((id) => P.get(id).catch(() => null)))).filter(Boolean), now = tripById(trip.id) || trip;
+      for (const t of twin) { // onto the stop everyone has, before anything is sent
+        foldStop(now, t.keep, t.gone); const k = findStop(now, t.keep); if (!k) continue;
+        delete k.s.aka; if (k.s.memo) o.memos.push(t.keep); if (k.s.rate) o.rates.push(t.keep);
+        for (const p of await P.list(t.gone)) { p.stop = t.keep; await P.put(p); recs.filter((x) => x.id === p.id).forEach((x) => { x.stop = t.keep; }); }
+      }
+      o.memos = [...new Set(o.memos)]; o.rates = [...new Set(o.rates)];
+      recs.forEach((p) => queuePost(trip, { op: 'add', id: p.id, stop: p.stop, kind: 'photo', at: p.at }));
+      o.memos.forEach((id) => { const x = findStop(now, id); if (!x) return; memosOf(x.s).forEach((text, i) => queuePost(trip, { op: 'add', id: postId('memo'), stop: id, kind: 'memo', text, at: Date.now() + i })); delete x.s.memo; });
+      o.rates.forEach((id) => { const x = findStop(now, id); if (x) shareRate(trip, x.s); });
+      if (f) f.old = [];
+      save(now); end('Sharing them now.');
+    });
+    optRow(box, 'x', 'Keep them private', 'You can still share each one later', () => { if (f) f.oldKept = true; end('Kept on this phone.'); });
+    showSact();
+    return undefined;
+  }
+
+  /* Something part of the group did instead of the plan: it belongs to a day, not to the plan, so it never changes the
+   * times or the map. Shown like a stop (actsOf), with its own memories and photos. */
+  const actsOf = (day) => postsAt(day.id, 'act').map((p) => ({ id: p.id, name: p.text, kind: KINDS[p.what] ? p.what : 'sight', time: p.time || '', status: 'done', act: p })).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+  let actAt = null; // { trip, di }
+  function openActForm(trip, di) {
+    if (needName(trip)) { askName(() => openActForm(trip, di)); return; }
+    actAt = { trip, di };
+    $('act-name').value = ''; $('act-time').value = ''; $('act-err').hidden = true;
+    const k = $('act-kind'); k.textContent = '';
+    Object.entries(KINDS).filter(([v]) => v !== 'booking').forEach(([v, x]) => { const o = mk('option', '', x.label); o.value = v; k.append(o); });
+    $('dlg-act').showModal();
+  }
+  function saveAct() {
+    const { trip, di } = actAt, name = $('act-name').value.replace(/\s+/g, ' ').trim();
+    if (!name) { $('act-err').textContent = 'Say what you did first.'; $('act-err').hidden = false; $('act-name').focus(); return; }
+    const p = { op: 'add', id: postId('act'), stop: trip.days[di].id, kind: 'act', text: name, time: $('act-time').value, what: $('act-kind').value, at: Date.now() };
+    queuePost(trip, p); $('dlg-act').close(); render(); syncSoon(1500);
+    const s = actsOf(trip.days[di]).find((x) => x.id === p.id); if (s) openRate(trip, s); // straight on to the memory and photos
+  }
+  function openAct(trip, di, s) {
+    $('sact-title').textContent = s.name;
+    const box = $('sact-opts'); box.textContent = '';
+    const head = mk('div', 'so-head'), words = mk('div', 'so-words');
+    words.append(mk('p', 'dp-kind k-text-' + lookOf(s), KINDS[lookOf(s)].label), mk('p', 'dp-time', [s.time ? clock(hm(s.time)) : '', longDay(trip, di)].filter(Boolean).join(', ')));
+    head.append(tileEl(s, 'large'), words); box.append(head);
+    if (byline(s.act)) box.append(iconLine('stop-by', 'smile', byline(s.act)));
+    saidEl(box, trip, s);
+    if (canPost(trip)) {
+      box.append(btn('primary wide', 'Add a memory', () => { $('dlg-sact').close(); openRate(trip, s, true); }));
+      if (s.act.mine || !follows[trip.id]) box.append(btn('ghost wide', 'Delete this activity', () => {
+        if (!window.confirm('Delete "' + s.name + '" and what is in it?')) return;
+        [s.act].concat(postsAt(s.id, 'memo'), postsAt(s.id, 'photo')).filter((p) => p.mine || !follows[trip.id]).forEach((p) => { queuePost(trip, { op: 'del', id: p.id }); if (p.kind === 'photo') P.remove(p.id).catch(() => {}); });
+        $('dlg-sact').close(); showToast('Deleted.'); render(); syncSoon(300);
+      }));
+    }
+    showSact();
+  }
+
+  /* A guest's ideas: they talk to Claude first, and send the answer to the trip planners (the family) when they like it.
+   * The planners see it with Claude's other suggestions, and nothing changes until they approve. */
+  const canIdea = (trip) => !!follows[trip.id] && canPost(trip);
+  async function ideaCall(trip, data) {
+    const r = await postCall(trip, data); let d = null; try { d = await r.json(); } catch (e) { /* not json */ }
+    if (!r.ok || !d || !d.ok) throw new Error((d && d.error) || 'Could not send that just now. Try again.');
+    return d;
+  }
+  async function loadIdeas(trip) {
+    const g = groupOf(trip.id), was = asText(g.ideas || []), had = new Map((g.ideas || []).map((x) => [x.n, x]));
+    g.ideas = (await ideaCall(trip, { op: 'idea.list' })).ideas; saveShared();
+    g.ideas.forEach((x) => { const o = had.get(x.n); if (o && !o.answer && x.answer) showToast('Claude answered your idea.'); if (o && !o.done && x.done) showToast(x.done === 'yes' ? 'Your idea was approved.' : 'Your idea has an answer.'); });
+    return asText(g.ideas) !== was;
+  }
+  function ideaCards(trip) {
+    const list = (shared[trip.id] && shared[trip.id].ideas) || []; if (!follows[trip.id] || !list.length) return null;
+    const box = mk('div', 'claude-box');
+    list.forEach((x) => {
+      const short = x.text.length > 90 ? x.text.slice(0, 90) + '\u2026' : x.text;
+      if (!x.done && (x.sent || !x.answer)) { box.append(mk('p', 'cl-wait', (x.sent ? 'With the trip planners: ' : 'Waiting for Claude: ') + short)); return; }
+      const c = mk('button', 'cl-card'); c.type = 'button';
+      c.append(mk('strong', '', x.done === 'yes' ? 'Your idea was approved' : x.done === 'no' ? 'Not this time' : x.done ? 'The planners asked Claude for something else' : 'Claude answered your idea'), mk('small', '', short));
+      if (x.done) c.append(mk('small', '', 'Tap to clear this.'));
+      c.addEventListener('click', () => { if (x.done) dropIdea(trip, x, ''); else openIdea(trip, x); });
+      box.append(c);
+    });
+    return box;
+  }
+  async function dropIdea(trip, x, said) {
+    try { await ideaCall(trip, { op: 'idea.drop', n: x.n }); } catch (e) { showToast(e instanceof TypeError ? 'No connection. Try again when you are online.' : e.message); return; }
+    const g = groupOf(trip.id); g.ideas = (g.ideas || []).filter((y) => y.n !== x.n); saveShared(); if (said) showToast(said); render();
+  }
+  function openIdea(trip, x) {
+    const a = x.answer, ops = a.ops.filter((op) => opOk(trip, op));
+    $('sact-title').textContent = 'Your idea';
+    const box = $('sact-opts'); box.textContent = '';
+    box.append(mk('p', 'fine', 'You asked: ' + x.text), mk('p', 'cl-summary', a.summary));
+    if (a.questions.length) { const q = mk('div', 'cl-questions'), ul = mk('ul'); a.questions.forEach((t) => ul.append(mk('li', '', t))); q.append(mk('strong', '', 'Claude asks'), ul); box.append(q); }
+    if (ops.length) { const ul = mk('ul', 'memos'); ops.forEach((op) => { const li = mk('li', '', opText(trip, op)); if (op.why) li.append(mk('span', 'by', String(op.why))); ul.append(li); }); box.append(mk('strong', '', plural(ops.length, 'change')), ul); }
+    if (ops.length) optRow(box, 'send', 'Send to the trip planners', 'They say yes or no', async () => {
+      $('dlg-sact').close();
+      try { await ideaCall(trip, { op: 'idea.send', n: x.n }); x.sent = true; saveShared(); showToast('Sent to the trip planners.'); render(); } catch (e) { showToast(e instanceof TypeError ? 'No connection. Try again when you are online.' : e.message); }
+    });
+    optRow(box, 'sparkles', a.questions.length ? 'Answer Claude' : 'Ask for something different', 'Claude tries again', () => { $('dlg-sact').close(); openAsk('idea', trip, x.n); });
+    optRow(box, 'trash-2', 'Delete this idea', '', () => { $('dlg-sact').close(); dropIdea(trip, x, 'Idea deleted.'); });
+    showSact();
+  }
+
+  /* Stops a guest adds go into the trip itself, through the invite link. Only the plan goes; ticks and ratings stay. */
+  const PLAN = ['name', 'kind', 'time', 'part', 'dur', 'fixed', 'lat', 'lon', 'where', 'notes', 'url', 'book', 'go'];
+  const planOf = (s) => Object.fromEntries(PLAN.map((k) => [k, s[k]]));
+  const stopsOfTrip = (t) => new Map(t.days.flatMap((d) => d.stops.map((s, i) => [s.id, { s, day: d.id, after: i ? d.stops[i - 1].id : '' }])));
+  // Our own stop came back from the relay: count it as known, so what changed here since (a tick, a rating) is kept.
+  function baseWithOurs(f, now, theirs) {
+    const base = JSON.parse(f.base), B = stopsOfTrip(base), R = stopsOfTrip(theirs);
+    stopsOfTrip(now).forEach((x, id) => {
+      if (B.has(id) || !R.has(id)) return;
+      const d = base.days.find((y) => y.id === R.get(id).day) || base.days[0];
+      d.stops.push(normStop(Object.assign({ id }, planOf(R.get(id).s))));
+    });
+    return base;
+  }
+  // Sends this phone's own stops that are new, changed or removed. True when something went.
+  async function sendStops(id, f) {
+    const now = tripById(id); if (!now) return false;
+    const B = stopsOfTrip(JSON.parse(f.base)), L = stopsOfTrip(now), mine = new Set(f.mine || []), jobs = [];
+    if (!f.old) f.old = [...L.keys()].filter((x) => !B.has(x) && !mine.has(x));
+    L.forEach((x, sid) => {
+      const was = B.get(sid);
+      if (!was ? !f.old.includes(sid) : mine.has(sid) && (asText(planOf(x.s)) !== asText(planOf(was.s)) || x.day !== was.day)) jobs.push({ op: 'stop.put', stop: Object.assign({ id: sid }, planOf(x.s)), day: x.day, after: x.after, fresh: !was });
+    });
+    mine.forEach((sid) => { if (B.has(sid) && !L.has(sid)) jobs.push({ op: 'stop.del', stop: { id: sid } }); });
+    let sent = false;
+    for (const j of jobs) {
+      if (j.fresh) { mine.add(j.stop.id); f.mine = [...mine]; saveFollows(); }
+      const r = await postCall(now, j); let d = null; try { d = await r.json(); } catch (e) { /* not json */ }
+      if (r.ok && d && d.ok) { sent = true; continue; }
+      if ([400, 403, 413].includes(r.status)) { if (j.fresh) f.old = f.old.concat(j.stop.id); showToast((d && d.error) || 'That stop could not be shared.'); continue; }
+      break;
+    }
+    return sent;
   }
 
   async function call(body) {
@@ -662,6 +1042,7 @@
         store.set('tp.maps.ok', !!(r.ok && r.data && r.data.maps));
         store.set('tp.asks.ck', !!(r.ok && r.data && r.data.check));
         store.set('tp.asks.sl', !!(r.ok && r.data && r.data.slides));
+        store.set('tp.posts.ok', !!(r.ok && r.data && r.data.posts));
         store.set('tp.share.ok', !!(r.ok && r.data && r.data.share));
         store.set('tp.cal.ok', !!(r.ok && r.data && r.data.calendar));
         store.set('tp.gcal.ok', !!(r.ok && r.data && r.data.google));
@@ -695,7 +1076,7 @@
     window.dispatchEvent(new Event('tp-trips'));
   }
   async function runSync() {
-    runFollows();
+    runFollows().then(runPosts);
     if (sync.busy) { sync.again = true; return; }
     const ok = await canSync();
     if (!ok) { sync.state = ok === null || !T.online() ? 'offline' : 'off'; drawSync(); return; }
@@ -714,6 +1095,7 @@
           const d = await call({ op: 'trips.get', id: t.id }), theirs = normTrip(d.trip);
           const merged = mergeTrips(JSON.parse(follows[t.id].base), tripById(t.id) || t, theirs);
           delete follows[t.id]; saveFollows();
+          trips.forEach((x) => { if (x.id === t.id) x.days.forEach((y) => y.stops.forEach((s) => postsAt(s.id, 'rate').filter((p) => p.mine).forEach((p) => queuePost(t, { op: 'del', id: p.id })))); }); // the rating is on the stop itself now
           replaceLocal(merged); syncRecs[t.id] = { sha: d.sha, base: asText(theirs) };
           if (asText(merged) !== asText(theirs)) await push(merged);
           continue;
@@ -755,7 +1137,7 @@
       sync.busy = false;
     }
     if (sync.changed && tripsVisible() && !dialogOpen()) render(); else drawSync();
-    if (sync.state === 'ok') { runAsks(); calPush(); T.heardSync(); }
+    if (sync.state === 'ok') { runAsks(); calPush(); T.heardSync(); runPosts(); }
     if (sync.again) { sync.again = false; syncSoon(500); }
   }
   function syncText() {
@@ -789,18 +1171,19 @@
   const ago = (at) => { const m = Math.round((Date.now() - new Date(at).getTime()) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short' }); };
 
   function openAsk(kind, trip, replyTo, day) {
+    if (kind === 'idea' && needName(trip)) { askName(() => openAsk(kind, trip, replyTo, day)); return; }
     askCtx = { kind, trip, replyTo, day };
     const isNew = kind === 'new', isEp = kind === 'episodes';
-    $('ask-title').textContent = isNew ? 'Bring in an itinerary' : kind === 'reply' ? 'Reply to Claude' : isEp ? 'Make episodes for ' + dayLabel(dayDate(trip, day), { weekday: 'long', day: 'numeric', month: 'long' }) : 'Ask Claude about this trip';
-    ['ask-file-btn', 'ask-doc-wrap', 'ask-doc-hint'].forEach((id) => { $(id).hidden = isEp; });
-    $('ask-intro').textContent = isNew
+    $('ask-title').textContent = kind === 'idea' ? 'Suggest a change' : isNew ? 'Bring in an itinerary' : kind === 'reply' ? 'Reply to Claude' : isEp ? 'Make episodes for ' + dayLabel(dayDate(trip, day), { weekday: 'long', day: 'numeric', month: 'long' }) : 'Ask Claude about this trip';
+    ['ask-file-btn', 'ask-doc-wrap', 'ask-doc-hint'].forEach((id) => { $(id).hidden = isEp || kind === 'idea'; });
+    $('ask-intro').textContent = kind === 'idea' ? 'Tell Claude your idea. You check the answer, then send it to the trip planners.' : isNew
       ? 'Paste it, snap a photo, or add a document. Claude makes a trip for you to check.'
       : kind === 'reply' ? 'Say what to change, or answer Claude\u2019s questions. Claude sends a new suggestion.'
         : isEp ? 'Claude writes walking tours for this day\u2019s stops. They are public, but never show dates, hotels, bookings or notes.'
         : 'Say what to change, or add a booking or a list. You approve each change.';
     $('ask-name-wrap').hidden = !isNew;
-    $('ask-text-label').textContent = isNew ? 'Paste the itinerary, or tell Claude about the trip' : isEp ? 'Anything to focus on? (optional)' : 'Your message';
-    $('ask-text').placeholder = isEp ? 'More on the architecture; skip the restaurants; keep it short.' : isNew ? 'Dec 28 to Jan 2, Lisbon. Day 1: arrive 11 am, hotel in Chiado, dinner booked 8 pm at...' : kind === 'reply' ? 'Make day 2 lighter, we land late.' : 'Add the restaurants from this list where they fit. / The hotel changed, here is the booking.';
+    $('ask-text-label').textContent = kind === 'idea' ? 'Your idea' : isNew ? 'Paste the itinerary, or tell Claude about the trip' : isEp ? 'Anything to focus on? (optional)' : 'Your message';
+    $('ask-text').placeholder = kind === 'idea' ? 'Could we add a food tour on Friday?' : isEp ? 'More on the architecture; skip the restaurants; keep it short.' : isNew ? 'Dec 28 to Jan 2, Lisbon. Day 1: arrive 11 am, hotel in Chiado, dinner booked 8 pm at...' : kind === 'reply' ? 'Make day 2 lighter, we land late.' : 'Add the restaurants from this list where they fit. / The hotel changed, here is the booking.';
     ['ask-name', 'ask-text', 'ask-doc'].forEach((id) => { $(id).value = ''; });
     setAskFile(null);
     $('ask-err').hidden = true;
@@ -810,18 +1193,18 @@
   function setAskFile(f) {
     askFile = f;
     $('ask-file-chip').hidden = !f;
-    $('ask-file-btn').hidden = !!f || (askCtx && askCtx.kind === 'episodes');
+    $('ask-file-btn').hidden = !!f || (askCtx && ['episodes', 'idea'].includes(askCtx.kind));
     if (f) $('ask-file-name').textContent = f.name + ' (' + Math.max(1, Math.round(f.blob.size / 1024)) + ' KB)';
   }
   const askErr = (m) => { $('ask-err').textContent = m; $('ask-err').hidden = false; };
   // Phone photos are large: shrink them to at most 2000 px on the long side (still easy to read) as a JPEG.
-  async function shrinkImage(file) {
+  async function shrinkImage(file, side, quality) {
     try {
       const bmp = await createImageBitmap(file);
-      const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+      const k = Math.min(1, (side || 2000) / Math.max(bmp.width, bmp.height));
       const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
       c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-      const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
+      const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', quality || 0.85));
       return blob ? { blob, type: 'image/jpeg', name: file.name.replace(/\.[^.]*$/, '') + '.jpg' } : null;
     } catch (e) { return null; }
   }
@@ -841,6 +1224,15 @@
     const text = $('ask-text').value.trim(), doc = isEp ? '' : $('ask-doc').value.trim(), name = $('ask-name').value.trim();
     if (!text && !doc && !askFile && !isEp) return askErr(kind === 'new' ? 'Paste the itinerary, add a document, or give a Google Doc link.' : 'Write your message first.');
     if (doc && !/^https:\/\/docs\.google\.com\/document\/d\//.test(doc)) return askErr('That does not look like a Google Doc link. It starts with https://docs.google.com/document/d/');
+    if (kind === 'idea') {
+      const b = $('ask-send'); b.disabled = true; $('ask-err').hidden = true;
+      try {
+        await ideaCall(trip, { op: 'idea.ask', text, replyTo: replyTo || undefined });
+        try { await loadIdeas(trip); } catch (e) { /* it is sent; the list comes with the next sync */ }
+        $('dlg-ask').close(); showToast('Sent to Claude. The answer shows up here, usually within a few minutes.'); render();
+      } catch (e) { askErr(e instanceof TypeError ? 'No connection. Your text stays here. Try again when you are online.' : e.message); }
+      b.disabled = false; return undefined;
+    }
     if (!canAsk()) return askErr('The request relay needs its latest update before it can take this (see relay/README.md).');
     if (!T.online()) return askErr('You need a connection to send this. Your text stays here; try again when you are back online.');
     const b = $('ask-send'); b.disabled = true; $('ask-err').hidden = true;
@@ -891,7 +1283,7 @@
         const g = await call({ op: 'ask.get', id: x.id });
         if (g.ok) {
           if (!asks.suggestions[x.id]) fresh++;
-          asks.suggestions[x.id] = { sha: g.sha, s: g.suggestion, at: Date.now() };
+          asks.suggestions[x.id] = { sha: g.sha, s: g.suggestion, at: Date.now(), by: x.by || '' };
           if (g.suggestion && Array.isArray(g.suggestion.episodes) && T.refreshLibrary) T.refreshLibrary();
         }
       }
@@ -936,7 +1328,7 @@
         : k === 'trip' ? 'A new trip from Claude: ' + (s.trip.name || 'untitled')
         : k === 'checks' ? 'Claude checked the places' + forT + (nClosed ? ': ' + nClosed + ' need a look' : ': all open')
         : (s.ops && s.ops.length ? 'Claude suggests ' + s.ops.length + (s.ops.length === 1 ? ' change' : ' changes') : 'Claude has a question') + (target && !trip ? ' to ' + target.name : '');
-      c.append(mk('strong', '', head), mk('small', '', (s.summary || '').slice(0, 140) || 'Tap to look it over.'));
+      c.append(mk('strong', '', asks.suggestions[id].by ? 'Idea from ' + asks.suggestions[id].by + ': ' + head.replace(/^Claude suggests /, '') : head), mk('small', '', (s.summary || '').slice(0, 140) || 'Tap to look it over.'));
       c.addEventListener('click', () => openReview(id));
       box.append(c);
     });
@@ -974,7 +1366,7 @@
     const target = s.tripId ? tripById(s.tripId) : null;
     const kind = sgKind(s);
     $('cl-title').textContent = { brief: 'Storybook for the slides', episodes: 'New episodes' + (target ? ' for ' + target.name : ''), plan: 'A new plan for ' + (target ? target.name : 'your trip'), trip: 'A new trip from Claude', checks: 'Places checked' + (target ? ' for ' + target.name : '') }[kind] || 'Claude\u2019s suggestion' + (target ? ' for ' + target.name : '');
-    $('cl-summary').textContent = s.summary || '';
+    $('cl-summary').textContent = (rec.by ? 'Idea from ' + rec.by + '. ' : '') + (s.summary || '');
     const q = $('cl-questions'); q.textContent = '';
     const qs = Array.isArray(s.questions) ? s.questions.filter(Boolean) : [];
     q.hidden = !qs.length;
@@ -1091,7 +1483,7 @@
       const had = new Map(); t.days.forEach((d) => d.stops.forEach((x) => had.set(x.id, x)));
       plan.days.forEach((d) => d.stops.forEach((x) => {
         const old = had.get(x.id);
-        if (old) { x.status = old.status; x.at = old.at; x.rate = old.rate; x.memo = old.memo; x.off = old.off; had.delete(x.id); } else x.id = uid('s');
+        if (old) { x.status = old.status; x.at = old.at; x.rate = old.rate; x.memo = old.memo; x.off = old.off; x.by = old.by; x.byId = old.byId; x.aka = old.aka; had.delete(x.id); } else x.id = uid('s');
       }));
       $('dlg-claude').close();
       commit(t, 'New plan in place.', () => {
@@ -1687,7 +2079,11 @@
     const leg = prev && legInfo(prev, s, travelMin(prev, s));
     if (leg && !leg.quiet) out.push('From ' + prev.name + ': ' + leg.text.replace(/ min walk\b/g, ' minute walk').replace(/ min\b/g, ' minutes').replace(/\. That is far on foot: tap to choose a bus or taxi/, ', which is far on foot') + '.');
     placeNotes(s).forEach((n) => out.push(n.text + '.'));
-    if (s.memo) out.push((memosOf(s).length > 1 ? 'Your memories: ' : 'Your memory: ') + memosOf(s).map((t) => t + (/[.!?]$/.test(t) ? '' : '.')).join(' '));
+    if (s.by) out.push('Added by ' + s.by + '.');
+    ratesOf(s).forEach((r) => { if (r.name) out.push(r.name + ' rated it: ' + r.text + '.'); });
+    const dot = (t) => t + (/[.!?]$/.test(t) ? '' : '.');
+    if (s.memo) out.push((memosOf(s).length > 1 ? 'Your memories: ' : 'Your memory: ') + memosOf(s).map(dot).join(' '));
+    postsAt(s.id, 'memo').forEach((p) => out.push(dot((byline(p) ? 'Memory ' + byline(p).toLowerCase().replace(p.name.toLowerCase(), p.name) : 'Memory') + ': ' + p.text)));
     if (s.notes) out.push('Notes: ' + s.notes);
     return out.join(' ');
   }
@@ -1742,7 +2138,7 @@
   // rows: { s, trip? }. Returns copies with rank 0 (found by name) or 1 (found some other way), names first.
   function matchStops(rows, qw) {
     const run = (hit, more) => rows.map((r) => {
-      const name = wordsIn(r.s.name), words = name.concat(wordsIn(r.s.where), more ? wordsIn([r.s.notes, r.s.memo, ...kindWords(r.s), r.trip ? r.trip.name : ''].join(' ')) : []);
+      const name = wordsIn(r.s.name), words = name.concat(wordsIn(r.s.where), more ? wordsIn([r.s.notes, ...allMemos(r.s), ...kindWords(r.s), r.trip ? r.trip.name : ''].join(' ')) : []);
       const all = (list) => qw.every((w) => list.some((x) => hit(w, x)));
       return Object.assign({}, r, { rank: all(name) ? 0 : all(words) ? 1 : 9 });
     }).filter((r) => r.rank < 9).sort((a, b) => a.rank - b.rank);
@@ -1772,7 +2168,7 @@
       const name = mk('span', 'st-name'); name.append(T.highlight(s.name, qw));
       w.append(name, mk('small', '', [day(r, { weekday: 'short', day: 'numeric', month: 'short' }), when(s), ...kindWords(s)].filter(Boolean).join(' \u00b7 ')), mk('small', '', r.trip.name));
       // Found by its address or notes: show the words that matched.
-      if (r.rank) [s.where, s.notes, s.memo].forEach((t) => {
+      if (r.rank) [s.where, s.notes, ...allMemos(s)].forEach((t) => {
         const low = t.toLowerCase(), at = Math.min(...qw.map((x) => { const i = low.indexOf(x); return i < 0 ? 1e9 : i; }));
         if (at === 1e9) return;
         const from = at > 40 ? low.indexOf(' ', at - 40) + 1 : 0, sm = mk('small', '');
@@ -1846,9 +2242,11 @@
     if (canAsk()) acts.append(btn('btn-sm ghost', 'Ask Claude', () => openAsk('change', trip)));
     if (trip.days.some((d) => d.stops.length)) acts.append(btn('btn-sm ghost', 'Find a stop', () => openFind(trip)));
     acts.append(btn('btn-sm ghost', 'Edit trip', () => openTripForm(trip)));
+    if (canIdea(trip)) { const b = btn('btn-sm ghost', 'Suggest a change', () => openAsk('idea', trip)); b.dataset.icon = 'sparkles'; acts.append(b); }
     head.append(acts);
     box.append(head);
     const cb = claudeBox(trip); if (cb) box.append(cb);
+    const ic = ideaCards(trip); if (ic) box.append(ic);
 
     const pg = progressCard(trip); if (pg) box.append(pg);
 
@@ -1878,6 +2276,12 @@
     if (noPin.length) row('map-pin', noPin.length === 1 ? '1 stop needs a map pin' : noPin.length + ' stops need a map pin', 'Tap to fix', () => openNoPins(trip), 'warn');
     const eps = tripEpisodes(trip);
     if (eps.length) row('headphones', plural(eps.length, 'episode') + ' for this trip', '', () => openTripEpisodes(trip));
+    const tw = follows[trip.id] ? [] : twins(trip);
+    if (tw.length) row('layers', tw.length === 1 ? tw[0].keep.name + ' is in the plan twice' : tw.length + ' places are in the plan twice', 'Tap to put them together', () => openTwins(trip));
+    const left = oldLeft(trip);
+    if (left) row('share-2', 'Share what you added?', oldWords(left), () => openShareOld(trip));
+    const gs = groupStops(trip);
+    if (gs.length) row('images', 'Photos and memories', countWords(gs.reduce((n, x) => n + x.photos.length, 0), gs.reduce((n, x) => n + x.memos.length, 0)), () => openGroup(trip));
     row('ellipsis', 'Calendar, slides and more', '', () => openTripMore(trip));
     box.append(rows);
     if (canCheck() && (trip.checked || checkWaiting(trip))) box.append(mk('p', 'fine check-line', checkWaiting(trip) ? 'Claude is checking that the places are open.' : 'Places checked ' + shortDate(trip.checked) + '.'));
@@ -1937,7 +2341,7 @@
       p.next = packed ? 'You are packed and ready.' : p.move === today ? (today.home ? 'You travel home today.' : 'You move to ' + today.name + ' today.') : 'Tonight is a good night to ' + (soon.home ? 'pack.' : 'repack.');
     }
     const done = trip.days.flatMap((d) => d.stops).filter((s) => s.status === 'done');
-    const places = done.filter((s) => s.kind !== 'travel').length, memos = done.reduce((n, s) => n + memosOf(s).length, 0);
+    const places = done.filter((s) => s.kind !== 'travel').length, memos = done.reduce((n, s) => n + allMemos(s).length, 0);
     if (places) p.sofar = (over ? 'You did all this: ' : 'So far: ') + plural(places, 'place') + ' visited' + (memos ? ', ' + memos + (memos === 1 ? ' memory' : ' memories') : '');
     // Before a trip the card is only worth its space once the towns are chosen; after it, once there is something to look back on.
     p.show = at < 0 ? chosen : over ? chosen || !!places : true;
@@ -2608,7 +3012,7 @@
         const li = mk('li'), b = mk('button', 'day-row ' + s.status + (s.check && s.check.status === 'closed' ? ' closed' : '')); b.type = 'button'; b.dataset.icon = 'none';
         const r = plan.get(s.id), w = whenOf(s, r), leg = s.status === 'todo' && legShort(cameFrom(day, s), s);
         const words = mk('span', 'dr-words');
-        words.append(mk('span', 'dr-when', w.text + (w.note ? ', ' + w.note : '')), mk('span', 'st-name', s.name), mk('small', '', kindWords(s).concat(leg ? leg.text : [], s.check && s.check.status === 'closed' ? 'Closed' : []).join(' · ')));
+        words.append(mk('span', 'dr-when', w.text + (w.note ? ', ' + w.note : '')), mk('span', 'st-name', s.name), mk('small', '', kindWords(s).concat(leg ? leg.text : [], s.check && s.check.status === 'closed' ? 'Closed' : [], s.by ? 'Added by ' + s.by : []).join(' · ')));
         if (r && r.late) words.append(mk('small', 'late', 'About ' + r.late + ' min late'));
         const fc = facesEl(s); if (fc) words.append(fc);
         b.append(tileEl(s), words, window.TPUI.ico('chevron-right'));
@@ -2623,7 +3027,19 @@
       });
       box.append(ol);
     }
+    const also = actsOf(day);
+    if (also.length) {
+      const ol = mk('ol', 'day-rows');
+      also.forEach((s) => {
+        const li = mk('li'), b = mk('button', 'day-row done'), words = mk('span', 'dr-words'); b.type = 'button'; b.dataset.icon = 'none';
+        if (s.time) words.append(mk('span', 'dr-when', clock(hm(s.time))));
+        words.append(mk('span', 'st-name', s.name), mk('small', '', [KINDS[lookOf(s)].label, byline(s.act), countWords(postsAt(s.id, 'photo').length, postsAt(s.id, 'memo').length)].filter(Boolean).join(' \u00b7 ')));
+        b.append(tileEl(s), words, window.TPUI.ico('chevron-right')); b.addEventListener('click', () => openAct(trip, di, s)); li.append(b); ol.append(li);
+      });
+      box.append(mk('h2', 'view-h', 'Also this day'), ol);
+    }
     const acts = mk('div', 'trip-acts');
+    if (canPost(trip) && dayDate(trip, di) <= todayISO()) { const b = btn('ghost small', 'We did something else', () => openActForm(trip, di)); b.dataset.icon = 'plus'; acts.append(b); }
     if (day.stops.length) acts.append(btn('ghost small', '＋ Add a stop', () => openStopForm(trip, di, null)), btn('ghost small', 'Edit this day', () => { cur.edit = true; render(true); }));
     box.append(acts);
     if (canEpisodes() && day.stops.some((s) => hasLoc(s) && s.kind !== 'travel')) {
@@ -2702,21 +3118,30 @@
   /* ---------- rating and remembering a place: a memory, photos (photos.js) and any emojis ----------
    * The memory and emojis are saved in one go when the sheet closes; photos are kept as they are added. */
   function facesEl(s) {
-    if (!s.rate) return null;
-    const p = mk('span', 'faces', s.rate.join(' '));
-    p.setAttribute('role', 'img'); p.setAttribute('aria-label', 'Rated: ' + s.rate.join(' '));
+    const list = ratesOf(s); if (!list.length) return null;
+    const p = mk('span', 'faces');
+    list.forEach((r, i) => { if (i) p.append(mk('br')); if (r.name) p.append(mk('span', 'who', r.name + ': ')); p.append(r.text); });
+    p.setAttribute('role', 'img'); p.setAttribute('aria-label', 'Rated: ' + list.map((r) => (r.name ? r.name + ' ' : '') + r.text).join('. '));
     return p;
+  }
+  // Every rating of a stop: yours, then the others' with their names (on a guest's phone, the family's has none).
+  function ratesOf(s) {
+    const others = postsAt(s.id, 'rate').filter((p) => !p.mine).map((p) => ({ name: p.name || 'A guest', text: p.text }));
+    const theirs = s.theirs ? [{ name: '', text: s.theirs.join(' ') }] : [];
+    return theirs.concat(s.rate ? [{ name: !others.length && !theirs.length ? '' : trips.some((t) => follows[t.id] && findStop(t, s.id)) ? 'You' : 'Us', text: s.rate.join(' ') }] : [], others);
   }
   let rating = null; // { trip, s, picked, memos: [{ el, gone }], photos, gone: ids of photos to delete on closing }
   // more: start with an empty box after the memories already there.
   function openRate(trip, s, more) {
-    rating = { trip, s, picked: (s.rate || []).slice(), memos: [], photos: [], gone: new Set() };
-    const only = s.kind === 'travel'; // a train ride gets a memory, not a rating
+    if (needName(trip)) { askName(() => openRate(trip, s, more)); return; }
+    rating = { act: !!s.act, share: canPost(trip), guest: !!follows[trip.id], priv: new Map(), trip, s, picked: (s.rate || []).slice(), memos: [], photos: [], gone: new Set() };
+    const only = s.kind === 'travel' || !!s.act; // a train ride gets a memory, not a rating
     $('rate-title').textContent = (only ? 'Remember ' : 'Rate ') + s.name;
     $('rate-faces').hidden = only;
     $('rate-memos').textContent = '';
-    memosOf(s).forEach(addMemo);
-    if (!rating.memos.length || more) addMemo('');
+    memosOf(s).forEach((t) => addMemo(t, { priv: true, before: true }));
+    postsAt(s.id, 'memo').forEach((p) => (p.mine && rating.share ? addMemo(p.text, { post: p }) : othersMemo(p)));
+    if (!rating.memos.some((m) => m.el) || more) addMemo('');
     loadPhotos(rating);
     $('rate-any').value = '';
     const used = new Map(); // the ones your trips use most come first
@@ -2752,26 +3177,31 @@
   }
   function saveRate() {
     if (!rating) return;
-    const { picked, gone } = rating, memo = typedMemos(), now = liveRating(); rating = null;
+    const r = rating, { picked, gone } = r, memo = typedMemos(), now = liveRating(); rating = null;
+    const news = now ? sharePosts(r, false) : false;
     gone.forEach((id) => P.remove(id).catch(() => {}));
     if (!now) return;
+    if (news) { syncSoon(300); render(); }
     const { trip, s } = now, rate = normRate(picked);
     const newRate = asText(rate) !== asText(s.rate || []), newMemo = memo !== (s.memo || '');
-    if (!newRate && !newMemo) return;
+    if (!newRate && !newMemo) { if (news) showToast('Saved. The group will see it.'); return; }
     commit(trip, newRate && newMemo ? 'Saved.' : newMemo ? (memo ? 'Memories saved.' : 'Memories removed.') : rate.length ? 'Rating saved.' : 'Rating removed.', () => {
       if (rate.length) s.rate = rate; else delete s.rate;
       if (memo) s.memo = memo; else delete s.memo;
     });
+    if (newRate && r.share) shareRate(trip, s);
   }
   // The trip and stop being rated, looked up again: a sync may have replaced them.
   function liveRating() {
+    if (rating && rating.act) return { trip: rating.trip, s: rating.s };
     const trip = rating && tripById(rating.trip.id), f = trip && findStop(trip, rating.s.id);
     return f ? { trip, s: f.s } : null;
   }
   // Each memory has its own box. Removing one greys it out, to undo until the sheet closes; empty boxes are not kept.
-  function addMemo(text) {
+  // With a group: a ticked "Keep this private" keeps it in stop.memo; otherwise it goes to everyone when the sheet closes.
+  function addMemo(text, o) {
     const r = rating; if (!r || r.memos.length >= MEMOS_MAX && !text) return null;
-    const m = { gone: false }, box = mk('div'), n = r.memos.length + 1;
+    const m = Object.assign({ gone: false, priv: !r.share }, o), box = mk('div'), n = r.memos.length + 1;
     m.el = mk('textarea'); m.el.rows = 2; m.el.maxLength = 1000; m.el.value = text;
     m.el.placeholder = 'A funny moment, a great dish'; m.el.setAttribute('aria-label', 'Memory ' + n);
     const b = btn('btn-sm ghost', 'Remove', () => {
@@ -2780,19 +3210,57 @@
     }, 'Remove memory ' + n);
     b.hidden = !text; // nothing to remove yet
     m.el.addEventListener('input', () => { b.hidden = !m.el.value.trim() && !m.gone; });
-    box.append(m.el, b); r.memos.push(m); $('rate-memos').append(box);
+    box.append(m.el); if (r.share && !r.act) box.append(privateBox(m.priv, 'Keep this private', (v) => { m.priv = v; })); box.append(b); r.memos.push(m); $('rate-memos').append(box);
     $('rate-memo-add').hidden = r.memos.length >= MEMOS_MAX;
     return m.el;
   }
   // Goes to the empty box if there is one already.
   function anotherMemo() {
-    const free = rating && rating.memos.find((m) => !m.gone && !m.el.value.trim()), el = free ? free.el : addMemo('');
+    const free = rating && rating.memos.find((m) => m.el && !m.gone && !m.el.value.trim()), el = free ? free.el : addMemo('');
     if (el) el.focus();
   }
-  const typedMemos = () => joinMemos(rating.memos.filter((m) => !m.gone).map((m) => m.el.value));
+  const typedMemos = () => joinMemos(rating.memos.filter((m) => m.el && m.priv && !m.gone).map((m) => m.el.value));
+  function privateBox(on, text, fn) {
+    const l = mk('label', 'keep-own'), c = mk('input'); c.type = 'checkbox'; c.checked = on;
+    c.addEventListener('change', () => fn(c.checked)); l.append(c, mk('span', '', text)); return l;
+  }
+  // Someone else's memory: to read. The family can remove it.
+  function othersMemo(p) {
+    const m = { gone: false, post: p, el: null }, box = mk('div'), text = mk('p', 'said', p.text);
+    if (byline(p)) text.append(mk('span', 'by', byline(p)));
+    box.append(text);
+    if (rating.share && !rating.guest) {
+      const b = btn('btn-sm ghost', 'Remove', () => { m.gone = !m.gone; box.classList.toggle('gone', m.gone); b.textContent = m.gone ? 'Undo' : 'Remove'; b.setAttribute('aria-label', m.gone ? 'Undo: keep this memory' : 'Remove this memory'); }, 'Remove this memory');
+      box.append(b);
+    }
+    rating.memos.push(m); $('rate-memos').append(box);
+  }
+  // Queues what changed in the sheet for the group. hold: the sheet is still open, so it is only a draft. True if anything will go.
+  function sharePosts(r, hold) {
+    if (!r.share) return false;
+    const { trip, s } = r, before = asText(groupOf(trip.id).out);
+    const add = (id, kind, text, at, anon) => queuePost(trip, Object.assign({ op: 'add', id, stop: s.id, kind, at }, text ? { text } : {}, anon ? { anon: true } : {}, hold ? { hold: true } : {}));
+    r.memos.forEach((m) => {
+      const text = !m.el ? m.post.text : m.el.value.trim(), on = !m.gone && !!text && !(m.el && m.priv);
+      if (m.post) { if (!on) { if (!hold) queuePost(trip, { op: 'del', id: m.post.id }); } else if (text !== m.post.text) add(m.post.id, 'memo', text, m.post.at, m.post.anon); else if (m.held) dropPost(trip, m.post.id); }
+      // On a family phone nobody can tell which of you wrote an older one, so it goes without a name.
+      else if (on) { m.id = m.id || postId('memo'); m.at = m.at || Date.now(); add(m.id, 'memo', text, m.at, m.before && !r.guest); } else if (m.id) dropPost(trip, m.id);
+      m.held = hold;
+    });
+    if (hold) return false; // photos are drafts already (addPhotos)
+    const old = groupOf(trip.id).old;
+    r.photos.forEach((p) => {
+      const post = postsAt(s.id, 'photo').find((x) => x.id === p.id), on = !r.gone.has(p.id) && (p.from || !r.priv.get(p.id));
+      if (on && !p.from) { const o = groupOf(trip.id).out.find((x) => x.id === p.id); if (!post || (o && o.hold)) add(p.id, 'photo', '', p.at); } else if (!on && post) queuePost(trip, { op: 'del', id: p.id });
+      if (old && (on || r.gone.has(p.id))) old.photos = old.photos.filter((x) => x !== p.id);
+    });
+    saveShared();
+    return asText(groupOf(trip.id).out) !== before || groupOf(trip.id).out.length > 0;
+  }
   // The app left mid-sentence: keep the words, in case the phone closes it.
   function keepMemo() {
     const now = liveRating(), memo = typedMemos();
+    if (now) sharePosts(rating, true);
     if (!now || memo === (now.s.memo || '')) return;
     if (memo) now.s.memo = memo; else delete now.s.memo;
     save(now.trip);
@@ -2807,31 +3275,39 @@
   async function loadPhotos(r) {
     $('rate-photos').textContent = '';
     phNote();
-    try { const list = await P.list(r.s.id); r.photos = list.concat(r.photos.filter((p) => !list.some((x) => x.id === p.id))); } catch (e) { if (rating === r) phNote('This phone cannot keep photos here.'); return; }
+    try { const list = await photosAt(r.s); r.photos = list.concat(r.photos.filter((p) => !list.some((x) => x.id === p.id))); } catch (e) { if (rating === r) phNote('This phone cannot keep photos here.'); return; }
     if (rating === r) drawPhotos();
   }
-  const phNote = (t) => { $('rate-ph-note').textContent = t || 'Photos stay on this phone.'; };
+  const phNote = (t) => { $('rate-ph-note').textContent = t || (rating && rating.share ? (rating.act ? 'Everyone on this trip sees them.' : 'Everyone on this trip sees them, unless you tick Private.') : 'Photos stay on this phone.'); };
   function drawPhotos() {
     const r = rating, box = $('rate-photos'); box.textContent = '';
     r.photos.forEach((p, i) => {
+      const post = postsAt(r.s.id, 'photo').find((x) => x.id === p.id);
+      if (!r.priv.has(p.id)) r.priv.set(p.id, r.share && !post && !r.act);
       const off = r.gone.has(p.id), f = mk('figure', off ? 'gone' : '');
       const b = btn('btn-sm ghost', off ? 'Undo' : 'Remove', () => {
         if (off) r.gone.delete(p.id); else r.gone.add(p.id);
-        drawPhotos(); box.children[i].querySelector('button').focus();
+        drawPhotos(); { const again = box.children[i].querySelector('button'); if (again) again.focus(); }
       }, off ? 'Undo: keep photo ' + (i + 1) : 'Remove photo ' + (i + 1));
-      f.append(photoImg(p, r.s.name), b); box.append(f);
+      f.append(photoImg(p, r.s.name));
+      if (p.from) { if (post && byline(post)) f.append(mk('figcaption', '', byline(post))); } else if (r.share && !r.act) f.append(privateBox(r.priv.get(p.id), 'Private', (v) => r.priv.set(p.id, v)));
+      if (!p.from || !r.guest) f.append(b); // a guest removes only their own
+      box.append(f);
     });
   }
   async function addPhotos(files) {
     const r = rating; if (!r || !files.length) return;
-    const room = P.MAX - (r.photos.length - r.gone.size), use = files.slice(0, Math.max(0, room));
+    const room = P.MAX - r.photos.filter((p) => !p.from && !r.gone.has(p.id)).length, use = files.slice(0, Math.max(0, room));
     let bad = 0, full = false;
     $('rate-ph-add').disabled = true;
     if (use.length) phNote('Adding ' + plural(use.length, 'photo') + '…');
     for (const file of use) {
       const small = await shrinkImage(file); // also drops where the photo was taken
       if (!small) { bad++; continue; }
-      try { r.photos.push(await P.add(r.s.id, small.blob)); } catch (e) { full = true; break; }
+      try {
+        const p = await P.add(r.s.id, small.blob); r.photos.push(p); r.priv.set(p.id, false);
+        if (r.share) queuePost(r.trip, Object.assign({ op: 'add', id: p.id, stop: r.s.id, kind: 'photo', at: p.at }, rating === r ? { hold: true } : {}));
+      } catch (e) { full = true; break; }
       if (rating === r) drawPhotos();
     }
     $('rate-ph-add').disabled = false;
@@ -2911,6 +3387,21 @@
 
   /* ---------- stop options on the day ---------- */
   // One stop: what it is, the few things you do most, and the rest behind "More choices".
+  // The memories and photos at a stop (or an activity), each with who added it.
+  function saidEl(box, trip, s) {
+    const said = postsAt(s.id, 'memo'), group = canPost(trip);
+    if (s.memo || said.length) {
+      const ul = mk('ul', 'memos');
+      memosOf(s).forEach((t) => { const li = mk('li', '', t); if (group) li.append(mk('span', 'by', 'Private')); ul.append(li); });
+      said.forEach((p) => { const li = mk('li', '', p.text); if (byline(p)) li.append(mk('span', 'by', byline(p))); ul.append(li); });
+      box.append(mk('strong', '', ul.children.length > 1 ? 'Memories' : 'Memory'), ul);
+    }
+    const pics = mk('div', 'ph-grid'); box.append(pics);
+    photosAt(s).then((list) => list.forEach((p) => {
+      const f = mk('figure'), post = postsAt(s.id, 'photo').find((x) => x.id === p.id), by = post ? byline(post) : group ? 'Private' : '';
+      f.append(photoImg(p, s.name)); if (by) f.append(mk('figcaption', '', by)); pics.append(f);
+    })).catch(() => {});
+  }
   function openStopActs(trip, di, s) {
     const day = trip.days[di], prev = cameFrom(day, s);
     const r = schedule(todo(day), restFrom(trip, di), lastDone(day)).find((x) => x.s === s);
@@ -2928,9 +3419,8 @@
     const pn = notesEl(s, true); if (pn) box.append(pn);
     if (s.notes) box.append(noteText(s.notes));
     const fc = facesEl(s); if (fc) box.append(fc);
-    if (s.memo) { const ul = mk('ul', 'memos'); memosOf(s).forEach((t) => ul.append(mk('li', '', t))); box.append(mk('strong', '', memosOf(s).length > 1 ? 'Your memories' : 'Your memory'), ul); }
-    const pics = mk('div', 'ph-grid'); box.append(pics);
-    P.list(s.id).then((list) => list.forEach((p) => pics.append(photoImg(p, s.name)))).catch(() => {});
+    if (s.by) box.append(iconLine('stop-by', 'smile', 'Added by ' + s.by));
+    saidEl(box, trip, s);
     box.append(dirLink(s, 'btn-sm so-go'));
     const grid = mk('div', 'so-grid');
     if (s.status !== 'done') grid.append(btn('btn-sm ghost', 'Visited', done(() => setStatus(trip, s, 'done')), 'Mark as visited'));
@@ -2959,8 +3449,9 @@
     if (prev) opt(extra, legIcon(s), 'How to get there', 'Walk, bus, taxi, car or bike', () => openLeg(trip, prev, s));
     if (s.status === 'todo' && !s.fixed) opt(extra, 'clock', 'Find a better time for it', 'See which days have room', () => openFit(trip, di, s));
     if (day.stops.length > 1) opt(extra, 'list-ordered', 'Move it', 'Choose where it goes in the day', () => openMove(trip, di, s));
+    if (!follows[trip.id] && s.kind !== 'travel') opt(extra, 'layers', 'Same place as another stop', 'Put two stops together', () => openFold(trip, di, s));
     opt(extra, 'calendar-plus', 'Add to calendar', calStopSub(trip, s), () => openStopCal(trip, s));
-    if (s.status !== 'done' && (s.rate || s.memo)) opt(extra, 'smile', 'Rate it', s.rate ? 'Rated: ' + s.rate.join(' ') : 'Has a memory', () => openRate(trip, s));
+    if (s.status !== 'done' && (s.rate || allMemos(s).length)) opt(extra, 'smile', 'Rate it', s.rate ? 'Rated: ' + s.rate.join(' ') : 'Has a memory', () => openRate(trip, s));
     const m = btn('ghost wide', 'More choices', () => { extra.hidden = false; m.hidden = true; const f = extra.querySelector('button'); if (f) f.focus(); });
     box.append(m, extra);
     showSact();
@@ -3207,6 +3698,7 @@
   /* ---------- stop form ---------- */
   let sf = null; // { trip, di, stop|null, lat, lon, spot: the place in the day, once chosen by hand }
   function openStopForm(trip, di, s) {
+    if (!s && follows[trip.id] && needName(trip)) { askName(() => openStopForm(trip, di, s)); return; }
     sf = { trip, di, stop: s, lat: s ? s.lat : null, lon: s ? s.lon : null, addr: s ? s.where : '' }; // addr: the address already on the stop, never replaced without asking
     $('sf-title').textContent = s ? 'Edit stop' : 'Add a stop';
     $('sf-name').value = s ? s.name : '';
@@ -4023,9 +4515,12 @@
         if (s.where) L.push('  - Address: ' + s.where);
         if (s.rate) L.push('  - Our review: ' + s.rate.join(' '));
         memosOf(s).forEach((t) => L.push('  - What we remember: ' + t.replace(/\s+/g, ' ')));
+        postsAt(s.id, 'memo').forEach((p) => L.push('  - What ' + (p.anon || !p.name ? 'we remember' : p.name + ' remembers') + ': ' + p.text.replace(/\s+/g, ' ')));
+        postsAt(s.id, 'rate').filter((p) => !p.mine).forEach((p) => L.push('  - ' + (p.name || 'A guest') + '\u2019s review: ' + p.text));
         const n = pics ? (pics.get(s.id) || []).length : 0;
         if (n) L.push('  - ' + plural(n, 'photo') + ' in the photo file, headed "' + photoTitle(trip, di, s) + '"');
       });
+      actsOf(day).forEach((s) => { L.push('- ' + (s.act.name || 'Some of us') + ' did something different: ' + s.name); postsAt(s.id, 'memo').forEach((p) => L.push('  - What ' + (p.name || 'we') + (p.name ? ' remembers: ' : ' remember: ') + p.text.replace(/\s+/g, ' '))); });
       if (skipped.length) L.push('- Skipped: ' + skipped.map((s) => s.name).join('; '));
       if (sum && (!far || sum > far.sum)) far = { di, sum };
       L.push('');
@@ -4042,7 +4537,7 @@
     return L.join('\n') + '\n';
   }
   function recapPrompt(trip, cast, photos) {
-    const who = String(cast || '').trim(), memo = trip.days.some((d) => d.stops.some((s) => s.status === 'done' && s.memo));
+    const who = String(cast || '').trim(), memo = trip.days.some((d) => d.stops.some((s) => s.status === 'done' && allMemos(s).length));
     return [
       'Make an illustrated storybook slide deck that looks back on this trip: "' + trip.name + '", ' + tripDates(trip) + '. It already happened: tell it in the past tense.',
       'Style: bright, hand-painted storybook art with vintage travel-poster touches: old maps, compasses, luggage tags and postage stamps. Fun and playful, every slide a full illustration.',
@@ -4081,7 +4576,8 @@
     slAsk = { rows: unticked(trip).map(({ s, di }) => ({ id: s.id, name: s.name, di })), open: false, changed: false };
     slPics = new Map(); slPdf = null;
     const ids = trip.days.flatMap((d) => d.stops.filter((s) => s.status === 'done' || s.status === 'todo').map((s) => s.id));
-    P.forStops(ids).then((m) => { if (slTrip === trip) { slAsk.pics = m; if ($('dlg-slides').open) drawSlides(); } }).catch(() => {});
+    Promise.all(trip.days.flatMap((d) => d.stops).map(async (s) => [s.id, await photosAt(s)])).then((l) => {
+      const m = new Map(l.filter(([, x]) => x.length)); if (slTrip === trip) { slAsk.pics = m; if ($('dlg-slides').open) drawSlides(); } }).catch(() => {});
     $('sl-title').textContent = 'Slides: ' + trip.name;
     $('sl-cast').value = store.get('tp.slides.cast', '');
     $('sl-fallback').hidden = true;
@@ -4173,7 +4669,7 @@
     b.disabled = true;
     try {
       if (!slPdf) {
-        const items = trip.days.flatMap((d, di) => visitedOn(trip, di).flatMap(({ s }) => (slPics.get(s.id) || []).map((p) => ({ blob: p.blob, title: photoTitle(trip, di, s) }))));
+        const items = trip.days.flatMap((d, di) => visitedOn(trip, di).flatMap(({ s }) => (slPics.get(s.id) || []).map((p) => { const q = postsAt(s.id, 'photo').find((x) => x.id === p.id); return { blob: p.blob, title: photoTitle(trip, di, s) + (q && q.name && !q.anon ? ', by ' + q.name : '') }; })));
         const blob = await P.pdf(items, (i, n) => { note.textContent = 'Getting photo ' + i + ' of ' + n + ' ready…'; });
         slPdf = new File([blob], trip.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() + ' - our photos.pdf', { type: 'application/pdf' });
       }
@@ -4398,6 +4894,11 @@
     $('sl-copy-ask').addEventListener('click', () => { keepCast(); copyText(slidePromptFor(slTrip), 'Slide request copied.'); });
     $('sl-file').addEventListener('click', () => { keepCast(); saveSlideFile(); });
     $('dlg-cal').addEventListener('close', () => { if (cur.page !== 'list') render(); });
+    $('act-save').addEventListener('click', saveAct);
+    $('act-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveAct(); } });
+    $('set-name').value = me.name;
+    $('set-name').addEventListener('change', () => setName($('set-name').value));
+    $('dlg-me').addEventListener('close', () => setTimeout(() => { $('set-name').value = me.name; }, 0));
     $('inv-paste').addEventListener('click', async () => {
       let text = '';
       try { text = await navigator.clipboard.readText(); } catch (e) { /* not allowed: use the box */ }
@@ -4420,7 +4921,7 @@
   setInterval(() => { if (tripsVisible() && !document.hidden) runSync(); else drawSync(); }, 60000);
   syncSoon(3000);
   // Photos whose stop is gone from every trip (and from Recently deleted) are cleared after a while.
-  setTimeout(() => P.sweep([...trips, ...binList().map((x) => x.trip)].flatMap((t) => (t.days || []).flatMap((d) => (d.stops || []).map((s) => s.id)))).catch(() => {}), 15000);
+  setTimeout(() => P.sweep([...trips, ...binList().map((x) => x.trip)].flatMap((t) => (t.days || []).flatMap((d) => (d.stops || []).flatMap((s) => [s.id, ...(s.aka || [])]))).concat(Object.values(shared).flatMap((g) => g.items.concat(g.out.filter((o) => o.op === 'add')).map((p) => p.stop)))).catch(() => {}), 15000);
 
   window.TPTrips = { route, backHash, searchBox, listenNow, onTrip, syncSoon, _test: { tripBrief, slidePrompt, recapBrief, recapPrompt, visitedOn, legWords, openSlides, tripIcs, calEvents, icsSig, wallMs, calPush, streetOf, locateStops, checkPins, sameName, mapsLabel, parseCoords, listenFor, tripEpisodes, schedule, reworkDay, fitDays, travelMin, normTrip, mergeTrips, runSync, runAsks, sync, asks: () => asks, applyOps, openReview, legsOf, progressOf, townsIn, movesOf, packPlan, wearFor, wearNow, guessStays } };
 })();
