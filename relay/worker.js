@@ -25,8 +25,17 @@
 //
 // Invites (ops "share.get", "share.on", "share.off", and GET /trip/<id>/<key>): a link that lets someone without the
 // family code read one trip. shares/<id>.json holds the trip's long random key; the address is the only thing that grants
-// access, and "Stop sharing" deletes the file. It is read-only, serves that one trip, and leaves out private things
-// (guestCopy): ratings, memories, saved stops, the calendar key, the slides brief and the packing list.
+// access, and "Stop sharing" deletes the file. It serves that one trip, and leaves out private things (guestCopy):
+// private memories, saved stops, the calendar key, the slides brief and the packing list.
+//
+// Shared photos, memories and guests' ratings ("posts.*" ops, and "TPPHOTO {json}\n<base64>" for a photo): posts/<trip id>.json lists them,
+// photos/<trip id>/<photo id>.jpg holds each photo. The family sends them with the family code, a guest by POST to the
+// invite address. Each phone has a secret of its own ("me"); only its hash is stored. A guest can remove or change only
+// what that phone added. Guests can also add stops to the trip (ops "stop.put", "stop.del"), and change only those.
+// An activity (an id starting with "a") is something part of the group did: it belongs to a day and is never in the plan.
+//
+// Guests' ideas (ops "idea.*"): a guest's message to Claude is a "trip-request" issue like the family's, noted in ideas.json.
+// Only that guest sees Claude's answer until they send it on; then the family sees it as a suggestion to approve.
 //
 // Secrets on the Worker (Settings > Variables and Secrets):
 //   FAMILY_CODE   any phrase you choose; the app sends it with every request so strangers cannot use the relay
@@ -120,10 +129,11 @@ function same(a, b) {
 }
 
 async function gh(env, path, init) {
+  const accept = (init && init.accept) || 'application/vnd.github+json';
   return fetch('https://api.github.com' + path, Object.assign({}, init, {
     headers: Object.assign({
       'Authorization': 'Bearer ' + env.TRIPS_TOKEN,
-      'Accept': 'application/vnd.github+json',
+      'Accept': accept,
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': 'travel-podcasts-relay',
     }, init && init.body ? { 'Content-Type': 'application/json' } : {}),
@@ -232,16 +242,19 @@ async function upload(env, raw) {
 async function asks(env, data) {
   if (!env.TRIPS_TOKEN) return reply({ ok: false, error: 'The relay has no TRIPS_TOKEN secret yet.' }, 501);
   if (data.op === 'ask.list') {
-    const [iss, dir] = await Promise.all([
+    const [iss, dir, idea] = await Promise.all([
       gh(env, '/repos/' + TRIPS_REPO + '/issues?labels=' + ASK_LABEL + '&state=open&per_page=30'),
       gh(env, filePath('suggestions') + '?ref=main'),
+      ideasGet(env),
     ]);
+    if (idea.error) return reply({ ok: false, error: 'Could not read the ideas from guests just now.' }, 502);
+    const from = new Map(idea.list.map((x) => [x.n, x])), hidden = (n) => from.has(n) && !from.get(n).sent; // still between the guest and Claude
     if (!iss.ok) return reply({ ok: false, error: keyProblem(iss.status) }, 502);
-    const pending = (await iss.json()).filter((i) => !i.pull_request).map((i) => {
+    const pending = (await iss.json()).filter((i) => !i.pull_request && !hidden(i.number)).map((i) => {
       const m = String(i.body || '').match(/^Trip id: (\S+)/m);
       return { number: i.number, title: String(i.title).replace(/^Trip request:\s*/, ''), at: i.created_at, tripId: m ? m[1] : null };
     });
-    const suggestions = dir.ok ? (await dir.json()).filter((f) => f.type === 'file' && /^\d+\.json$/.test(f.name)).map((f) => ({ id: f.name.replace(/\.json$/, ''), sha: f.sha })) : [];
+    const suggestions = dir.ok ? (await dir.json()).filter((f) => f.type === 'file' && /^\d+\.json$/.test(f.name)).map((f) => ({ id: f.name.replace(/\.json$/, ''), sha: f.sha })).filter((x) => !hidden(Number(x.id))).map((x) => (from.has(Number(x.id)) ? Object.assign(x, { by: from.get(Number(x.id)).name }) : x)) : [];
     return reply({ ok: true, pending, suggestions }, 200);
   }
   const id = String(data.id || '');
@@ -263,6 +276,8 @@ async function asks(env, data) {
       const f = await r.json();
       await gh(env, filePath('suggestions/' + id + '.json'), { method: 'DELETE', body: JSON.stringify({ message: 'Suggestion ' + id + ' answered', sha: f.sha, branch: 'main' }) });
     }
+    // A guest's idea: they hear yes, no, or that you asked Claude for something else -- never your reasons.
+    await ideasChange(env, (l) => (l.some((x) => x.n === Number(id) && !x.done) ? l.map((x) => (x.n === Number(id) ? Object.assign({}, x, { done: /something different/.test(note) ? 'other' : /^(Saved the check\. )?Applied: |^Used the new plan|^Added the trip/.test(note) ? 'yes' : 'no' }) : x)) : null));
     if (note) await gh(env, '/repos/' + TRIPS_REPO + '/issues/' + id + '/comments', { method: 'POST', body: JSON.stringify({ body: 'From the app: ' + note }) });
     return reply({ ok: true }, 200);
   }
@@ -382,11 +397,11 @@ async function shares(env, data) {
   return reply({ ok: false, error: 'Unknown invite request.' }, 400);
 }
 // Only the plan itself, field by field, so anything private added to trips later stays out until it is listed here.
-const GUEST_STOP = ['id', 'name', 'kind', 'time', 'part', 'dur', 'fixed', 'lat', 'lon', 'where', 'notes', 'status', 'at', 'off', 'url', 'book', 'go', 'check'];
+const GUEST_STOP = ['id', 'name', 'kind', 'time', 'part', 'dur', 'fixed', 'lat', 'lon', 'where', 'notes', 'status', 'at', 'off', 'url', 'book', 'go', 'check', 'by', 'aka'];
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o && o[k] !== undefined).map((k) => [k, o[k]]));
 function guestCopy(t) {
   return Object.assign(pick(t, ['id', 'name', 'start', 'tz', 'created', 'updated', 'checked']), {
-    days: (Array.isArray(t.days) ? t.days : []).map((d) => Object.assign(pick(d, ['id', 'stay']), { stops: ((d && d.stops) || []).map((s) => pick(s, GUEST_STOP)) })),
+    days: (Array.isArray(t.days) ? t.days : []).map((d) => Object.assign(pick(d, ['id', 'stay']), { stops: ((d && d.stops) || []).map((s) => Object.assign(pick(s, GUEST_STOP), s && Array.isArray(s.rate) && s.rate.length ? { theirs: s.rate } : {})) })), // theirs: the family's rating, kept apart from the guest's own
   });
 }
 async function guestTrip(env, id, key) {
@@ -399,7 +414,254 @@ async function guestTrip(env, id, key) {
   const g = await tripGet(env, id);
   if (g.missing) return gone();
   if (g.error) return reply({ ok: false, error: 'Could not read the trip just now.' }, 502, noStore);
-  return reply({ ok: true, trip: guestCopy(g.trip), sha: g.sha }, 200, noStore);
+  return reply({ ok: true, trip: guestCopy(g.trip), sha: g.sha, posts: true }, 200, noStore);
+}
+
+/* ---------- shared photos and memories, and stops added by guests ---------- */
+const POST_ID = /^[pmra][a-z0-9]{8,40}$/, STOP_ID = /^[a-z0-9]{2,40}$/i, ME = /^[a-f0-9]{32}$/;
+const MAX_POSTS = 800, MAX_PHOTOS = 400, MAX_PHOTO_B64 = 1400000, MAX_STOPS = 400;
+const postsPath = (id) => '/repos/' + TRIPS_REPO + '/contents/posts/' + id + '.json';
+const photoPath = (id, pid) => '/repos/' + TRIPS_REPO + '/contents/photos/' + id + '/' + pid + '.jpg';
+const oneLine = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n).trim();
+async function whoIs(me) { // the phone's secret never leaves here, only this
+  if (!ME.test(String(me || ''))) return '';
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(me))));
+  return Array.from(h.slice(0, 10), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+async function postsGet(env, id) {
+  const r = await gh(env, postsPath(id) + '?ref=main');
+  if (r.status === 404) return { names: {}, posts: [] };
+  if (!r.ok) return { error: r.status };
+  const f = await r.json();
+  try { const j = JSON.parse(fromB64(f.content)); return { names: j.names || {}, posts: Array.isArray(j.posts) ? j.posts : [], sha: f.sha }; } catch (e) { return { error: 'unreadable' }; }
+}
+// change(list) edits { names, posts } and returns an error reply, false for "nothing to save", or nothing.
+async function postsChange(env, id, change) {
+  for (let tries = 0; tries < 5; tries++) {
+    const cur = await postsGet(env, id);
+    if (cur.error) return { res: reply({ ok: false, error: 'Could not read the photos and memories just now.' }, 502) };
+    const stop = change(cur);
+    if (stop === false) return { cur };
+    if (stop) return { res: stop };
+    const body = { message: 'Photos and memories for trip ' + id, content: toB64(JSON.stringify({ names: cur.names, posts: cur.posts }, null, 1)), branch: 'main' };
+    if (cur.sha) body.sha = cur.sha;
+    const r = await gh(env, postsPath(id), { method: 'PUT', body: JSON.stringify(body) });
+    if (r.ok) return { cur };
+    if (r.status !== 409 && r.status !== 422) return { res: reply({ ok: false, error: 'GitHub refused to save that (' + r.status + ').' }, 502) };
+  }
+  return { res: reply({ ok: false, error: 'Someone else was saving. It will try again.' }, 503) };
+}
+const postsOut = (cur, by) => cur.posts.map((p) => ({ id: p.id, stop: p.stop, kind: p.kind, text: p.text, at: p.at, time: p.time, what: p.what, name: p.anon ? '' : cur.names[p.by] || (p.guest ? 'a guest' : ''), mine: !!by && p.by === by }));
+// data: { op, me, name, ... }; family: true when it came with the family code.
+async function posts(env, id, data, family, b64) {
+  const by = await whoIs(data.me), name = oneLine(data.name, 30);
+  if (!by) return reply({ ok: false, error: 'This phone has no name key. Update the app.' }, 400);
+  if (data.op === 'posts.list') {
+    // A new name shows on everything this phone added before, too.
+    const done = await postsChange(env, id, (cur) => { if (!name || !cur.names[by] || cur.names[by] === name) return false; cur.names[by] = name; });
+    return done.res || reply({ ok: true, posts: postsOut(done.cur, by) }, 200);
+  }
+  const pid = String(data.id || '');
+  if (data.op === 'stop.put' || data.op === 'stop.del') return family ? reply({ ok: false, error: 'Stops are saved with the trip.' }, 400) : guestStop(env, id, data, by, name);
+  if (/^idea\./.test(data.op || '')) return family ? reply({ ok: false, error: 'Ask Claude directly.' }, 400) : ideas(env, id, data, by, name);
+  if (!POST_ID.test(pid)) return reply({ ok: false, error: 'That is not a photo or a memory.' }, 400);
+  if (data.op === 'posts.photo') {
+    const cur = await postsGet(env, id);
+    if (cur.error) return reply({ ok: false, error: 'Could not read that photo just now.' }, 502);
+    if (!cur.posts.some((p) => p.id === pid && p.kind === 'photo')) return reply({ ok: false, missing: true, error: 'That photo was removed.' }, 404);
+    const r = await gh(env, photoPath(id, pid) + '?ref=main', { accept: 'application/vnd.github.raw+json' });
+    if (!r.ok) return reply({ ok: false, missing: r.status === 404, error: 'Could not read that photo just now.' }, r.status === 404 ? 404 : 502);
+    return new Response(r.body, { status: 200, headers: { 'Content-Type': 'image/jpeg', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': SITE, 'Vary': 'Origin' } });
+  }
+  if (data.op === 'posts.add') { // also saves a change to a memory this phone added
+    const photo = pid[0] === 'p', stop = String(data.stop || ''), text = photo ? '' : String(data.text || '').trim().slice(0, 1000);
+    if (!STOP_ID.test(stop) || (!photo && !text)) return reply({ ok: false, error: 'There is nothing to save.' }, 400);
+    const check = (cur) => {
+      const was = cur.posts.find((p) => p.id === pid);
+      if (was) return was.by === by ? null : reply({ ok: false, error: 'Someone else added that.' }, 403);
+      if (cur.posts.length >= MAX_POSTS || (photo && cur.posts.filter((p) => p.kind === 'photo').length >= MAX_PHOTOS)) return reply({ ok: false, full: true, error: 'This trip is full. Remove some photos first.' }, 413);
+      return null;
+    };
+    if (photo) {
+      const cur = await postsGet(env, id);
+      if (cur.error) return reply({ ok: false, error: 'Could not save that photo just now.' }, 502);
+      const no = check(cur); if (no) return no;
+      if (cur.posts.some((p) => p.id === pid)) return reply({ ok: true, posts: postsOut(cur, by) }, 200); // sent before; the answer got lost
+      if (!b64 || b64.length > MAX_PHOTO_B64) return reply({ ok: false, error: 'That photo is too large.' }, 413);
+      if (!b64.startsWith('/9j/') || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return reply({ ok: false, error: 'That is not a JPEG photo.' }, 415);
+      let r;
+      for (let tries = 0; tries < 3; tries++) {
+        r = await gh(env, photoPath(id, pid), { method: 'PUT', body: '{"message":"Photo for trip ' + id + '","branch":"main","content":"' + b64 + '"}' });
+        if (r.status !== 409) break;
+      }
+      if (!r.ok && r.status !== 422) return reply({ ok: false, error: 'GitHub refused the photo (' + r.status + ').' }, 502); // 422: already there
+    }
+    const done = await postsChange(env, id, (cur) => {
+      const no = check(cur); if (no) return no;
+      const was = cur.posts.find((p) => p.id === pid);
+      if (name) cur.names[by] = name;
+      if (was) { was.text = text; return undefined; }
+      const at = Number.isFinite(data.at) && data.at > 0 && data.at < Date.now() + 86400000 ? data.at : Date.now();
+      cur.posts.push(Object.assign({ id: pid, stop, kind: photo ? 'photo' : pid[0] === 'r' ? 'rate' : pid[0] === 'a' ? 'act' : 'memo', text, at, by }, pid[0] === 'a' ? { time: /^\d{2}:\d{2}$/.test(data.time || '') ? data.time : '', what: /^[a-z]{3,12}$/.test(data.what || '') ? data.what : 'sight' } : {}, family ? {} : { guest: true }, data.anon === true ? { anon: true } : {}));
+      return undefined;
+    });
+    return done.res || reply({ ok: true, posts: postsOut(done.cur, by) }, 200);
+  }
+  if (data.op === 'posts.del') {
+    let photo = false;
+    const done = await postsChange(env, id, (cur) => {
+      const p = cur.posts.find((x) => x.id === pid);
+      if (!p) return false;
+      if (!family && p.by !== by) return reply({ ok: false, error: 'Only the person who added it can remove it.' }, 403);
+      photo = p.kind === 'photo'; cur.posts = cur.posts.filter((x) => x !== p);
+      return undefined;
+    });
+    if (done.res) return done.res;
+    if (photo) { // it is off the list already, so nobody can open it; the file goes too
+      const f = await gh(env, photoPath(id, pid) + '?ref=main');
+      if (f.ok) { const { sha } = await f.json(); await gh(env, photoPath(id, pid), { method: 'DELETE', body: JSON.stringify({ message: 'Remove a photo from trip ' + id, sha, branch: 'main' }) }); }
+    }
+    return reply({ ok: true, posts: postsOut(done.cur, by) }, 200);
+  }
+  return reply({ ok: false, error: 'Unknown request.' }, 400);
+}
+// Guests' ideas: ideas.json lists { n: the request's number, trip, by, name, text, at, sent, done }.
+const ideasPath = '/repos/' + TRIPS_REPO + '/contents/ideas.json', MAX_IDEAS = 4;
+async function ideasGet(env) {
+  const r = await gh(env, ideasPath + '?ref=main');
+  if (r.status === 404) return { list: [] };
+  if (!r.ok) return { error: r.status };
+  const f = await r.json();
+  try { const j = JSON.parse(fromB64(f.content)); return { list: Array.isArray(j.ideas) ? j.ideas : [], sha: f.sha }; } catch (e) { return { error: 'unreadable' }; }
+}
+async function ideasChange(env, change) { // change(list) gives the new list, or null for "nothing to save". True when it is saved.
+  for (let tries = 0; tries < 5; tries++) {
+    const cur = await ideasGet(env); if (cur.error) return false;
+    const next = change(cur.list); if (!next) return true;
+    const r = await gh(env, ideasPath, { method: 'PUT', body: JSON.stringify(Object.assign({ message: 'Ideas from guests', content: toB64(JSON.stringify({ ideas: next.slice(-200) }, null, 1)), branch: 'main' }, cur.sha ? { sha: cur.sha } : {})) });
+    if (r.ok) return true;
+    if (r.status !== 409 && r.status !== 422) return false;
+  }
+  return false;
+}
+async function dropSuggestion(env, n) {
+  const r = await gh(env, filePath('suggestions/' + n + '.json') + '?ref=main');
+  if (r.ok) { const { sha } = await r.json(); await gh(env, filePath('suggestions/' + n + '.json'), { method: 'DELETE', body: JSON.stringify({ message: 'Suggestion ' + n + ' answered', sha, branch: 'main' }) }); }
+}
+async function ideas(env, id, data, by, name) {
+  const cur = await ideasGet(env), busy = () => reply({ ok: false, error: 'Could not reach the ideas just now. Try again.' }, 502);
+  if (cur.error) return busy();
+  const mine = cur.list.filter((x) => x.trip === id && x.by === by), n = Number(data.n), one = mine.find((x) => x.n === n);
+  if (data.op === 'idea.list') {
+    const out = await Promise.all(mine.map(async (x) => {
+      const o = { n: x.n, text: x.text, at: x.at, sent: !!x.sent, done: x.done || '' };
+      if (x.done || x.sent) return o;
+      const r = await gh(env, filePath('suggestions/' + x.n + '.json') + '?ref=main');
+      if (r.ok) try {
+        const s = JSON.parse(fromB64((await r.json()).content));
+        o.answer = { summary: String(s.summary || '').slice(0, 1500), questions: (Array.isArray(s.questions) ? s.questions : []).slice(0, 10).map((q) => String(q).slice(0, 400)), ops: (Array.isArray(s.ops) ? s.ops : []).slice(0, 60) };
+      } catch (e) { /* not ready */ }
+      return o;
+    }));
+    return reply({ ok: true, ideas: out }, 200);
+  }
+  if (data.op === 'idea.ask') {
+    const text = String(data.text || '').replace(/\r/g, '').trim();
+    if (!text) return reply({ ok: false, error: 'Write your idea first.' }, 400);
+    if (text.length > 3000) return reply({ ok: false, error: 'That is too long. Make it shorter.' }, 413);
+    const old = mine.find((x) => x.n === Number(data.replyTo) && !x.sent && !x.done);
+    if (mine.filter((x) => !x.done && x !== old).length >= MAX_IDEAS || cur.list.filter((x) => x.trip === id && !x.done && x !== old).length >= 12) return reply({ ok: false, error: 'There are enough ideas waiting. Try again once some are answered.' }, 429);
+    const open = await gh(env, '/repos/' + TRIPS_REPO + '/issues?labels=' + ASK_LABEL + '&state=open&per_page=' + (MAX_ASKS_OPEN + 1));
+    if (!open.ok) return busy();
+    if ((await open.json()).length >= MAX_ASKS_OPEN) return reply({ ok: false, error: 'Claude is busy. Try again in a while.' }, 429);
+    const made = await gh(env, '/repos/' + TRIPS_REPO + '/issues', { method: 'POST', body: JSON.stringify({
+      title: 'Trip request: idea from ' + (name || 'a guest'), labels: [ASK_LABEL],
+      body: ['Kind: ' + (old ? 'reply' : 'change to a trip'), 'Asked by: a guest' + (name ? ', ' + name : ''), 'Trip id: ' + id, old ? 'Reply to: #' + old.n : null, '', 'Message:\n\n' + text].filter((x) => x != null).join('\n'),
+    }) });
+    if (!made.ok) return reply({ ok: false, error: 'Could not send that just now. Try again.' }, 502);
+    const { number } = await made.json();
+    const saved = await ideasChange(env, (l) => l.filter((x) => !old || x.n !== old.n).concat({ n: number, trip: id, by, name: name || 'a guest', text: text.slice(0, 300), at: Date.now() }));
+    if (!saved) return busy();
+    if (old) await dropSuggestion(env, old.n);
+    return reply({ ok: true, n: number }, 200);
+  }
+  if (!one) return reply({ ok: false, missing: true, error: 'That idea is gone.' }, 404);
+  if (data.op === 'idea.send') {
+    const r = await gh(env, filePath('suggestions/' + n + '.json') + '?ref=main');
+    if (!r.ok) return reply({ ok: false, error: 'Claude has not answered yet.' }, 409);
+    return (await ideasChange(env, (l) => l.map((x) => (x.n === n ? Object.assign({}, x, { sent: true }) : x)))) ? reply({ ok: true }, 200) : busy();
+  }
+  if (data.op === 'idea.drop') {
+    if (one.sent && !one.done) return reply({ ok: false, error: 'It is already with the trip planners.' }, 409);
+    if (!(await ideasChange(env, (l) => l.filter((x) => x.n !== n)))) return busy();
+    if (!one.done) await dropSuggestion(env, n);
+    return reply({ ok: true }, 200);
+  }
+  return reply({ ok: false, error: 'Unknown request.' }, 400);
+}
+// A guest's stop goes into the trip, marked with who added it (by: the name, byId: that phone). Only plain plan fields
+// are taken, and a stop that phone did not add is never touched.
+function plainStop(s) {
+  const n = (v) => (Number.isFinite(v) ? v : null), o = (v) => (v && typeof v === 'object' ? v : null), go = o(s.go);
+  return {
+    name: oneLine(s.name, 80) || 'Untitled stop', kind: /^[a-z]{3,12}$/.test(s.kind || '') ? s.kind : 'sight',
+    time: /^\d{2}:\d{2}$/.test(s.time || '') ? s.time : '', part: /^[a-z]{0,12}$/.test(s.part || '') ? s.part || '' : '',
+    dur: Math.max(0, Math.min(1440, Math.round(n(s.dur) || 0))), fixed: s.fixed === true, lat: n(s.lat), lon: n(s.lon),
+    where: oneLine(s.where, 200), notes: String(s.notes || '').slice(0, 1000), url: /^https?:\/\/[^\s"<>]+$/i.test(s.url || '') ? String(s.url).slice(0, 500) : '',
+    book: s.book === 'needed' || s.book === 'recommended' ? s.book : '',
+    go: go ? { mode: oneLine(go.mode, 12), min: n(go.min) || 0, how: oneLine(go.how, 200) } : null,
+  };
+}
+async function guestStop(env, id, data, by, name) {
+  const s = data.stop && typeof data.stop === 'object' ? data.stop : {}, sid = String(s.id || '');
+  if (!STOP_ID.test(sid)) return reply({ ok: false, error: 'That is not a stop.' }, 400);
+  for (let tries = 0; tries < 5; tries++) {
+    const g = await tripGet(env, id);
+    if (g.missing) return reply({ ok: false, gone: true, error: 'This invite link has stopped working.' }, 404);
+    if (g.error || !Array.isArray(g.trip.days)) return reply({ ok: false, error: 'Could not read the trip just now.' }, 502);
+    const trip = g.trip, before = JSON.stringify(trip.days), days = trip.days, at = days.findIndex((d) => (d.stops || []).some((x) => x.id === sid));
+    const was = at >= 0 ? days[at].stops.find((x) => x.id === sid) : null;
+    if (was && was.byId !== by) return reply({ ok: false, error: 'Only the person who added it can change it.' }, 403);
+    if (!was && (data.op === 'stop.del' || !data.fresh)) return reply({ ok: true, missing: true }, 200); // the family took it out: it stays out
+    if (data.op === 'stop.del') days[at].stops = days[at].stops.filter((x) => x !== was);
+    else {
+      if (!was && days.reduce((a, d) => a + (d.stops || []).length, 0) >= MAX_STOPS) return reply({ ok: false, error: 'This trip has no room for more stops.' }, 413);
+      const to = days.find((d) => d.id === data.day) || (was ? days[at] : days[days.length - 1]);
+      const item = was ? Object.assign(was, plainStop(s)) : Object.assign({ id: sid }, plainStop(s), { status: 'todo', at: null, check: null, by: name || 'a guest', byId: by });
+      if (was && name) item.by = name;
+      if (!was || days[at] !== to) {
+        if (was) days[at].stops = days[at].stops.filter((x) => x !== was);
+        const k = (to.stops = to.stops || []).findIndex((x) => x.id === data.after);
+        to.stops.splice(k >= 0 ? k + 1 : data.after ? to.stops.length : 0, 0, item);
+      }
+    }
+    if (JSON.stringify(days) === before) return reply({ ok: true }, 200);
+    trip.updated = Date.now();
+    const text = JSON.stringify(trip, null, 1);
+    if (text.length > MAX_TRIP) return reply({ ok: false, error: 'This trip is too large to save.' }, 413);
+    const r = await gh(env, tripPath(id), { method: 'PUT', body: JSON.stringify({ message: 'Trip: a guest ' + (data.op === 'stop.del' ? 'removed a stop' : 'saved a stop') + ' (' + (name || 'no name') + ')', content: toB64(text), sha: g.sha, branch: 'main' }) });
+    if (r.ok) return reply({ ok: true }, 200);
+    if (r.status !== 409 && r.status !== 422) return reply({ ok: false, error: 'GitHub refused to save the stop (' + r.status + ').' }, 502);
+  }
+  return reply({ ok: false, error: 'Someone else was saving. It will try again.' }, 503);
+}
+// The words of a request, or a photo: its details on the first line and the picture after it, passed on without being parsed.
+function readPost(raw) {
+  try {
+    if (!raw.startsWith('TPPHOTO ')) return { data: JSON.parse(raw) };
+    const nl = raw.indexOf('\n');
+    return { data: Object.assign(JSON.parse(raw.slice(8, nl)), { op: 'posts.add' }), b64: raw.slice(nl + 1) };
+  } catch (e) { return null; }
+}
+async function guestPost(env, id, key, req) {
+  if (!env.TRIPS_TOKEN) return reply({ ok: false, error: 'The relay has no TRIPS_TOKEN secret yet.' }, 501);
+  const share = await shareGet(env, id);
+  if (share.error) return reply({ ok: false, error: 'Could not reach the trip just now.' }, 502);
+  if (!share.key || !same(share.key, key)) return reply({ ok: false, gone: true, error: 'This invite link has stopped working.' }, 404);
+  if (Number(req.headers.get('Content-Length')) > MAX_PHOTO_B64 + 4000) return reply({ ok: false, error: 'That photo is too large.' }, 413);
+  const got = readPost(await req.text());
+  if (!got || !got.data || typeof got.data !== 'object') return reply({ ok: false, error: 'The request was not readable.' }, 400);
+  return posts(env, id, got.data, false, got.b64);
 }
 
 /* ---------- calendars: .ics files in the private repository, served to subscribed calendar apps ---------- */
@@ -609,19 +871,26 @@ export default {
 
     const origin = req.headers.get('Origin');
     if (origin && origin !== SITE) return reply({ ok: false, error: 'This address only accepts requests from the Travel Podcasts app.' }, 403);
+    const guest = new URL(req.url).pathname.match(/^\/trip\/([a-z0-9]{6,40})\/([a-f0-9]{32})$/i);
+    if (guest) return guestPost(env, guest[1], guest[2], req); // an invite link: this trip only, never anything below
     if (!env.TRIPS_TOKEN || !env.FAMILY_CODE) return reply({ ok: false, error: 'The relay is not finished: TRIPS_TOKEN and FAMILY_CODE must both be set as secrets.' }, 500);
     if (!same(req.headers.get('X-Family-Code'), env.FAMILY_CODE)) return reply({ ok: false, error: 'The family code is wrong.' }, 401);
 
     let data, raw;
     try { raw = await req.text(); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
     if (raw.startsWith('TPUPLOAD ')) return upload(env, raw);
-    try { data = JSON.parse(raw); } catch (e) { return reply({ ok: false, error: 'The request was not readable.' }, 400); }
+    const got = readPost(raw);
+    if (!got) return reply({ ok: false, error: 'The request was not readable.' }, 400);
+    data = got.data;
+    if (data && typeof data.op === 'string' && data.op.startsWith('posts.')) {
+      return TRIP_ID.test(String(data.trip || '')) ? posts(env, String(data.trip), data, true, got.b64) : reply({ ok: false, error: 'That is not a trip id.' }, 400);
+    }
     // The Test button also asks for "test": try the GitHub key for real. Plain pings are frequent, so they skip it.
     if (data && data.ping && data.test) {
       const r = await gh(env, '/repos/' + TRIPS_REPO + '/issues?per_page=1');
       if (!r.ok) return reply({ ok: false, error: keyProblem(r.status) }, 502);
     }
-    if (data && data.ping) return reply({ ok: true, message: 'Connected.', keyTested: !!data.test, feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, slides: !!env.TRIPS_TOKEN, calendar: !!env.TRIPS_TOKEN, google: gReady(env), maps: true, heard: true, share: true }, 200);
+    if (data && data.ping) return reply({ ok: true, message: 'Connected.', keyTested: !!data.test, feedback: true, trips: !!env.TRIPS_TOKEN, asks: !!env.TRIPS_TOKEN, episodes: !!env.TRIPS_TOKEN, check: !!env.TRIPS_TOKEN, slides: !!env.TRIPS_TOKEN, calendar: !!env.TRIPS_TOKEN, google: gReady(env), maps: true, heard: true, share: true, posts: true }, 200);
     if (data && data.op === 'maps.resolve') {
       const url = await resolveMaps(data.url);
       return url ? reply({ ok: true, url }, 200) : reply({ ok: false, error: 'Could not open that Google Maps link.' }, 400);

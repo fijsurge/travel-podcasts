@@ -27,7 +27,17 @@ The **Trips** tab holds trips: days, each a list of stops (sights, meals, bookin
 time or just "morning/afternoon/evening", a length, a map pin, and a **Booked** mark for times that can't move.
 Each kind has its own colour and icon everywhere; a reserved dinner is a meal marked Booked.
 - **Invite someone:** on a trip, tap **Calendar, slides and more**, then **Invite someone**. Send them the link. They need no code, and see
-  only that trip. Your changes reach their phone; theirs stay on it. **Stop sharing** ends the link. (Needs the relay.)
+  only that trip. **Stop sharing** ends the link. (Needs the relay.)
+- **What guests can do:** add stops, photos, memories and ratings. Everyone on the trip sees them, with the name of who added them. Guests
+  cannot change your stops; what they tick or edit there stays on their phone. You can remove anything. Each photo or memory can be kept
+  private. Things added before sharing are sent only after a tap on **Share what you added?**
+- **Suggest a change** (guests): they tell Claude the idea, check the answer or ask again, then send it to you. It shows on the trip as
+  "Idea from ...", to approve or turn down like Claude's other suggestions.
+- **We did something else** (on a day): for when some of you leave the plan. It is listed under **Also this day**, with its own photos
+  and memories, and does not change the day's times.
+- **The same place twice:** the trip page says so when a guest added a stop you already have. Tap to put them together; photos, memories
+  and ratings are kept. For other stops: **More choices > Same place as another stop**.
+- **Your name** is asked once, and can be changed in Settings.
   On an iPhone with the app on the Home Screen: copy the link, open the app, then **Trips > Use an invite link**.
 - **The trip page** has one card for each day. Calendar, slides, checks and backups are under **Calendar, slides and more**.
 - **How far along you are:** once the trip starts, a card at the top of the trip page says where you are ("Galway, night 2 of 3"), shows the
@@ -72,8 +82,8 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Memories and photos:** the **Rate it** sheet also has a box for what you want to remember (type or speak); **Add another memory**
   gives each thought its own box (up to 10 a stop). **Add photos** is below it
   (up to 10 a stop). For a train or taxi, use **Add a memory** on the stop. Memories are shared between your phones like the
-  rest of the trip. Photos stay on the phone that added them, are not in **Save a copy**, and are lost if the app's data is
-  cleared, so keep the originals.
+  rest of the trip. Photos are shared with everyone on the trip (a smaller copy, through the relay) unless you tick **Private**. Without
+  the relay they stay on the phone that added them. They are not in **Save a copy**, so keep the originals.
 - **We are running late** (in Change plans): the app suggests new times for the rest of the day, keeps fixed bookings, and moves what no longer
   fits to the next day. **Fit it back in** shows the best spot for a skipped stop on each day
   still to come, leaving out days in another town. Nothing changes until you tap Apply.

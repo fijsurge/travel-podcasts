@@ -6,7 +6,7 @@ CSS and JavaScript; works offline through `sw.js`.
 - `index.html`: every screen and sheet (dialog). `style.css`: all styling.
 - `ui.js`: icons, Reading settings, microphone buttons, read-aloud on sheets (loads first).
 - `app.js`: episodes, player, library, Create tab, settings. Exposes `window.TP` to the other scripts.
-- `photos.js`: photos on stops (kept on the phone, never synced) and the photo PDF for slides. Exposes `window.TPPhotos`.
+- `photos.js`: photos on stops, kept on the phone, and the photo PDF for slides. Exposes `window.TPPhotos`. trips.js sends shared ones to the group.
 - `trips.js`: the Trips tab (planning, sync, Claude's suggestions, calendars).
 - `relay/worker.js`: the optional Cloudflare Worker (requests, trip sharing, calendar feeds). See relay/README.md.
 - `tools/`: episode build and audio scripts, `STYLE.md` (episode writing), `TRIP_REQUESTS.md`, `EPISODE_REQUESTS.md`, `icons.py`.
@@ -38,6 +38,16 @@ to a shipped file, so phones pick up the new version.
 - **The trip card (`progressCard()`) never counts down to the end.** It counts what you have done, and looks ahead only to the
   next move. No "days left", "last day" or percentages; "Day 5 of 10" shows only after a tap. Each day's `stay` is the town you sleep in.
 - Reordering and time changes live behind "Edit this day".
+
+## Trips: guests and the group
+- **Guests** joined by an invite link (`follows`), with no family code. They can add stops, photos, memories, ratings, activities and ideas, and
+  change only what they added. The family can remove anything. The relay checks this; the app only hides the buttons.
+- **Shared by default, private by choice.** Shared photos and memories live in `posts/<trip>.json` (`tp.posts`, `runPosts()`). A private memory is
+  `stop.memo`; a private photo never leaves the phone. Never send a guest `stop.memo`, and never send older things without a tap (`openShareOld()`).
+- **Everything shared says who added it** (`byline()`). An older family memory has no name, as nobody can tell which of you wrote it.
+- **A new private field on a trip or stop stays out of `guestCopy()`** in relay/worker.js, which lists what guests may see.
+- **Something different from the plan** is an activity ("Also this day", `actsOf()`), never a stop, so it cannot change the day's times.
+- **The same place twice** is put together with `foldStop()`; the stop that stays keeps the other's id in `aka`.
 
 ## Accessibility: reading and writing ease (applies to every change)
 
