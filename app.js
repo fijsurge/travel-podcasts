@@ -353,7 +353,7 @@
     if (audioStatus.active) return 'waiting';
     return audioStatus.latestFailed ? 'failed' : 'idle';
   }
-  const STATE_TEXT = { making: 'being made now', finishing: 'made, publishing', waiting: 'waiting in line', failed: 'hit a problem', idle: 'not started', unknown: 'being made' };
+  const STATE_TEXT = { ready: 'could not load', making: 'being made now', finishing: 'made, publishing', waiting: 'waiting in line', failed: 'hit a problem', idle: 'not started', unknown: 'being made' };
 
   function episodeAudioSummary(e) {
     const c = { ready: 0, finishing: 0, making: 0, waiting: 0, failed: 0, idle: 0, unknown: 0 };
@@ -531,12 +531,35 @@
     } catch (err) { /* offline: keep the last one */ }
   }
 
+  // The open part was loaded before its audio was ready (or its audio could not load): switch to the audio now that it is there.
+  const lacksAudio = () => !!ep && mode !== 'audio' && naturalOnly(ep);
+  async function pickUpAudio() {
+    if (playing || sayBtn || !lacksAudio() || !audioEntry(ep, chIdx)) return;
+    const y = window.scrollY;
+    audioFailed.delete(ep.id + ':' + chIdx);
+    await gotoChapter(chIdx, false, idx);
+    if (view === 'player') window.scrollTo({ top: y }); // you may be reading the words: stay there
+  }
+  // Play was tapped on a part with no audio loaded: look again before saying it is not ready.
+  async function playWhenReady() {
+    const e = ep, n = chIdx;
+    await refreshAudioManifest();
+    if (ep !== e || chIdx !== n || playing) return;
+    await pickUpAudio();
+    if (ep !== e || chIdx !== n || playing) return;
+    if (mode === 'audio') { play(); return; }
+    const st = chapterState(ep, chIdx);
+    showToast(st === 'ready' ? 'That audio could not load. Check your connection and try again.'
+      : 'Audio for this part is ' + STATE_TEXT[st] + '. Choose "Always use my phone\'s voice" in Settings to listen now.');
+  }
+
   let audioTimer = null;
   function scheduleAudioPoll(delay) {
     clearTimeout(audioTimer);
     audioTimer = setTimeout(async () => {
       if (document.visibilityState === 'visible') {
         await refreshAudioManifest();
+        await pickUpAudio();
         if (needsAudio()) await pollAudioStatus(); else { audioStatus.active = false; renderAudioStatus(); }
         if (!audioStatus.active && needsAudio()) await refreshLibrary(); // run finished: pick up the new files
       }
@@ -2832,10 +2855,15 @@
     if (mode === 'audio') {
       playing = true; setPlayingUi(); stopKeepAlive(); lockScreen(); updateMedia();
       switching = false;
+      if (audioEl.error) { // it failed before (a dropped connection): a broken player never recovers by itself, so load it again
+        audioFailed.delete(ep.id + ':' + chIdx);
+        pendingSeek = units[idx] && units[idx].t != null ? units[idx].t : 0;
+        audioEl.load();
+      }
       audioEl.playbackRate = settings.rate;
       const p = audioEl.play();
       if (p && p.catch) p.catch((e) => {
-        if (e && e.name === 'AbortError') return;
+        if ((e && e.name === 'AbortError') || audioEl.error) return; // the 'error' listener says what went wrong
         playing = false; setPlayingUi(); unlockScreen();
         showToast('Tap play to start.');
       });
@@ -2843,7 +2871,7 @@
     }
     if (naturalOnly(ep)) {
       playing = false; setPlayingUi();
-      showToast('Audio for this part is ' + STATE_TEXT[chapterState(ep, chIdx)] + '. Choose "Always use my phone\'s voice" in Settings to listen now.');
+      playWhenReady();
       return;
     }
     if (!play.warned) { play.warned = true; showToast('Phone voice for now; it stops if you leave the app. Better audio is coming.'); }
