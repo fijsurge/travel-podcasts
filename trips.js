@@ -364,6 +364,11 @@
   }
   const detourWords = (m) => (m ? 'About ' + durText(m) + ' more travel' : 'No extra travel');
 
+  // A skipped booking has missed its time, so putting it back in makes it a stop with no set time.
+  const unbook = (s) => { if (s.fixed) { s.kind = lookOf(s); s.fixed = false; } };
+  const canRefit = (s) => s.status === 'skipped' && (!s.fixed || s.kind !== 'travel');
+  // On a day that has passed, "Bring back" would only hide a skipped stop there. It goes on a day to come instead.
+  const canBring = (trip, di, s) => !(canRefit(s) && dayDate(trip, di) < todayISO() && !tripOver(trip));
   function findStop(trip, id) {
     for (let d = 0; d < trip.days.length; d++) {
       const i = trip.days[d].stops.findIndex((s) => s.id === id);
@@ -414,6 +419,7 @@
         // Claude's moves keep the stop's time (a whole day moving keeps its times); fitting a stop in, or pushing one to
         // tomorrow because the day ran late, clears it.
         const clear = op.type === 'place' || op.clearTime;
+        if (op.type === 'place') unbook(f.s);
         Object.assign(f.s, { status: 'todo', at: null, time: clear ? '' : f.s.time, part: op.type === 'place' ? '' : f.s.part });
         if (/^\d{2}:\d{2}$/.test(op.time || '')) f.s.time = op.time;
         const list = (trip.days[op.toDay] || trip.days[f.d]).stops;
@@ -1676,7 +1682,8 @@
     const el = mk('span', 'k-' + lookOf(s)); el.append(window.TPUI.ico(s.status === 'done' ? 'check' : KINDS[lookOf(s)].icon));
     return L.divIcon({ className: 'stop-pin ' + s.status + (big ? ' big' : ''), html: el.outerHTML, iconSize: [d, d], iconAnchor: [d / 2, d / 2] });
   }
-  async function drawDayMap(box, stops, key, shown, onPin) {
+  // extra: { stops, onTap }, skipped stops from other days that are close by. The map still opens on the day's own stops.
+  async function drawDayMap(box, stops, key, shown, onPin, extra) {
     dropMap(key);
     const pts = stops.filter(hasLoc);
     if (!pts.length) { box.hidden = true; return; }
@@ -1709,6 +1716,9 @@
         const pin = L.marker([s.lat, s.lon], { icon: pinIcon(L, s, false), title: 'Stop ' + (k + 1) + ': ' + s.name, keyboard: true }).addTo(m);
         pin.on('click', () => { if (box.classList.contains('full')) setBig(false); onPin(s); });
         pins.push({ s, pin });
+      });
+      (extra ? extra.stops : []).filter(hasLoc).forEach((s) => {
+        L.marker([s.lat, s.lon], { icon: pinIcon(L, s, false), title: 'Skipped: ' + s.name, keyboard: true, zIndexOffset: -1000 }).addTo(m).on('click', () => extra.onTap(s));
       });
       // The page calls this when another stop is shown, so the map keeps its place instead of being drawn again.
       m.tpShow = (id) => { pins.forEach(({ s, pin }) => { pin.setIcon(pinIcon(L, s, s.id === id)); pin.setZIndexOffset(s.id === id ? 1000 : 0); }); const was = m.getSize(); m.invalidateSize(); if (!was.equals(m.getSize())) fit(); };
@@ -2214,7 +2224,7 @@
       list.textContent = '';
       hits.slice(0, 30).forEach(({ s, di, when, d }) => {
         const b = mk('button', 'opt kind-opt'), w = mk('span', 'find-words'); b.type = 'button'; b.dataset.icon = 'none';
-        const far = d == null ? '' : d < 950 ? Math.max(10, Math.round(d / 10) * 10) + ' m away' : (d / 1000).toFixed(d < 9950 ? 1 : 0) + ' km away';
+        const far = d == null ? '' : farText(d) + ' away';
         w.append(mk('span', 'st-name', s.name), mk('small', '', [nearDay(trip, di) + ', ' + when, far, kindWords(s).join(' \u00b7 ')].filter(Boolean).join(' \u00b7 ')));
         b.append(tileEl(s), w);
         b.addEventListener('click', () => { $('dlg-sact').close(); openStopActs(trip, di, s); });
@@ -2225,6 +2235,63 @@
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } }); // not the sheet's Close
     box.append(lab, near, note, list);
     draw(); showSact(); setTimeout(() => inp.focus(), 60); // after ui.js has added the microphone
+  }
+  const farText = (d) => (d < 950 ? Math.max(10, Math.round(d / 10) * 10) + ' m' : (d / 1000).toFixed(d < 9950 ? 1 : 0) + ' km');
+
+  /* ---------- skipped stops: seen again when you are close by, and easy to put back ---------- */
+  // Every skipped place on the trip: [{ s, di }]. One that is in the plan again on another day is left out.
+  function skippedOf(trip) {
+    const all = trip.days.flatMap((d, di) => d.stops.map((s) => ({ s, di })));
+    const same = (a, b) => nameKey(a) === nameKey(b) && !(hasLoc(a) && hasLoc(b) && metres(a, b) > 400);
+    return all.filter(({ s }) => s.status === 'skipped' && s.kind !== 'travel' && !all.some((x) => x.s.status !== 'skipped' && same(x.s, s)));
+  }
+  const staysOf = (trip) => (guessed(trip) ? guessStays(trip) : trip.days.map((d) => d.stay || ''));
+  // The skipped places around a day's stops, closest first: [{ s, di, d, by }], d metres from the stop `by`. With no map
+  // pin to go by, those from days in the same town. None for a day that has passed.
+  function skippedNear(trip, di) {
+    if (dayDate(trip, di) < todayISO()) return [];
+    const pins = trip.days[di].stops.filter((s) => hasLoc(s) && s.kind !== 'travel' && s.status !== 'skipped'), stays = staysOf(trip);
+    return skippedOf(trip).map((x) => {
+      if (!pins.length || !hasLoc(x.s)) return x.di === di || (stays[di] && stays[x.di] === stays[di]) ? x : null;
+      const by = pins.reduce((a, b) => (metres(b, x.s) < metres(a, x.s) ? b : a)), d = metres(by, x.s);
+      return d <= TOWN_M || x.di === di ? Object.assign({ d, by }, x) : null;
+    }).filter(Boolean).sort((a, b) => (a.d == null ? 1e9 : a.d) - (b.d == null ? 1e9 : b.d));
+  }
+  // di: the day it was opened from, whose nearby places come first; null from the trip page, where they go by town.
+  function openSkipped(trip, di) {
+    $('sact-title').textContent = 'Skipped stops';
+    const box = $('sact-opts'); box.textContent = '';
+    const all = skippedOf(trip), list = mk('div', 'find-list'), note = mk('p', 'fine find-note'); note.setAttribute('role', 'status');
+    const row = (x, far) => {
+      const b = mk('button', 'opt kind-opt'), w = mk('span', 'find-words'); b.type = 'button'; b.dataset.icon = 'none';
+      w.append(mk('span', 'st-name', x.s.name), mk('small', '', kindWords(x.s)[0] + ' \u00b7 Planned for ' + nearDay(trip, x.di).replace(/^(To|Yes)/, (w) => w.toLowerCase())));
+      if (far) w.append(mk('small', '', far));
+      b.append(tileEl(x.s), w);
+      b.addEventListener('click', () => { $('dlg-sact').close(); openStopActs(trip, x.di, x.s); });
+      list.append(b);
+    };
+    const group = (name, rows) => { if (!rows.length) return; if (name) list.append(mk('strong', '', name)); rows.forEach((x) => row(x, x.by ? farText(x.d) + ' from ' + x.by.name : '')); };
+    if (di != null) {
+      const near = skippedNear(trip, di), rest = all.filter((x) => !near.some((y) => y.s === x.s));
+      group(dayDate(trip, di) === todayISO() ? 'Near today\u2019s stops' : 'Near this day\u2019s stops', near);
+      group('Other places on this trip', rest);
+    } else {
+      const stays = staysOf(trip), town = (x) => stays[x.di] || (x.di ? stays[x.di - 1] : '') || '';
+      const names = [...new Set(all.map(town))].sort((a, b) => !a - !b); // places with no town known go last
+      names.forEach((n) => group(n || (names.length > 1 ? 'Other places' : ''), all.filter((x) => town(x) === n)));
+    }
+    box.append(mk('p', 'fine', 'Tap one to go there or add it back.'));
+    if (all.some((x) => hasLoc(x.s))) {
+      const b = btn('ghost wide', 'Show the closest to me', async () => {
+        note.textContent = 'Finding where you are\u2026';
+        let at; try { at = await whereAmI(); } catch (e) { note.textContent = e && e.code === 1 ? 'Location is off for this app.' : 'Could not find where you are.'; return; }
+        note.textContent = 'Closest to you first:'; list.textContent = '';
+        all.map((x) => ({ s: x.s, di: x.di, d: hasLoc(x.s) ? metres(at, x.s) : 1e9 })).sort((p, q) => p.d - q.d).forEach((x) => row(x, x.d < 1e9 ? farText(x.d) + ' away' : 'No map pin'));
+      });
+      b.dataset.icon = 'locate-fixed'; box.append(b);
+    }
+    box.append(note, list);
+    showSact();
   }
   const dayHash = (trip, di) => '#/trip/' + encodeURIComponent(trip.id) + '/day/' + di;
   const longDay = (trip, di) => dayLabel(dayDate(trip, di), { weekday: 'long', day: 'numeric', month: 'long' });
@@ -2278,6 +2345,8 @@
     if (eps.length) row('headphones', plural(eps.length, 'episode') + ' for this trip', '', () => openTripEpisodes(trip));
     const tw = follows[trip.id] ? [] : twins(trip);
     if (tw.length) row('layers', tw.length === 1 ? tw[0].keep.name + ' is in the plan twice' : tw.length + ' places are in the plan twice', 'Tap to put them together', () => openTwins(trip));
+    const sk = skippedOf(trip).length;
+    if (sk) row('redo-dot', plural(sk, 'skipped stop'), tripOver(trip) ? '' : 'See them, or add them back', () => openSkipped(trip, null));
     const left = oldLeft(trip);
     if (left) row('share-2', 'Share what you added?', oldWords(left), () => openShareOld(trip));
     const gs = groupStops(trip);
@@ -2844,7 +2913,9 @@
     };
     const pick = draw();
     cur.redraw = draw;
-    drawDayMap(mapBox, day.stops, 'day', () => (shown() || {}).id, pick);
+    const near = skippedNear(trip, di).filter((x) => x.di !== di);
+    drawDayMap(mapBox, day.stops, 'day', () => (shown() || {}).id, pick,
+      { stops: near.map((x) => x.s), onTap: (s) => openStopActs(trip, near.find((x) => x.s === s).di, s) });
   }
   // Swipe left for the next day, right for the day before. The page follows the finger, and pulls back at either end of
   // the trip. The Days buttons do the same without a swipe. Swipes replace the page in the phone's history, so Back
@@ -2965,9 +3036,9 @@
     if (s.status === 'todo') acts.append(dirLink(s, 'btn-sm'), btn('btn-sm ghost', 'Visited', () => setStatus(trip, s, 'done'), 'Mark ' + s.name + ' as visited'));
     else {
       if (s.status === 'done' && s.kind !== 'travel') acts.append(btn('btn-sm', 'Rate it', () => openRate(trip, s), 'Rate ' + s.name));
-      if (s.status === 'skipped' && !s.fixed) acts.append(btn('btn-sm', 'Fit it back in', () => openFit(trip, di, s)));
+      if (canRefit(s)) acts.append(btn('btn-sm', 'Fit it back in', () => openFit(trip, di, s)));
       const b = btn('btn-sm ghost', s.status === 'done' ? 'Not visited' : 'Bring back', () => setStatus(trip, s, 'todo'), 'Put ' + s.name + ' back on the list');
-      b.dataset.icon = 'undo-2'; acts.append(b);
+      b.dataset.icon = 'undo-2'; if (canBring(trip, di, s)) acts.append(b);
     }
     const more = btn('btn-sm ghost dp-more', '', () => openStopActs(trip, di, s), 'More for ' + s.name); more.dataset.icon = 'ellipsis'; acts.append(more);
     box.append(acts);
@@ -3026,6 +3097,12 @@
         ol.append(li);
       });
       box.append(ol);
+    }
+    const near = skippedNear(trip, di);
+    if (near.length) {
+      const b = mk('button', 'opt skipped-near'); b.type = 'button'; b.dataset.icon = 'redo-dot';
+      b.append(mk('span', '', plural(near.length, 'skipped stop') + ' near here'), mk('small', '', near.slice(0, 2).map((x) => x.s.name).join(', ') + (near.length > 2 ? ' and ' + (near.length - 2) + ' more' : '')));
+      b.addEventListener('click', () => openSkipped(trip, di)); box.append(b);
     }
     const also = actsOf(day);
     if (also.length) {
@@ -3427,18 +3504,27 @@
     else if (s.kind !== 'travel') grid.append(btn('btn-sm ghost', 'Rate it', done(() => openRate(trip, s))));
     if (s.status === 'done') grid.append(btn('btn-sm ghost', 'Add a memory', done(() => openRate(trip, s, true))));
     if (s.status === 'todo') grid.append(btn('btn-sm ghost', 'Skip it', done(() => setStatus(trip, s, 'skipped'))));
-    else { const b = btn('btn-sm ghost', s.status === 'done' ? 'Not visited' : 'Bring back', done(() => setStatus(trip, s, 'todo')), 'Put back on the list'); b.dataset.icon = 'undo-2'; grid.append(b); }
-    if (s.status === 'skipped' && !s.fixed) grid.append(btn('btn-sm ghost', 'Fit it back in', done(() => openFit(trip, di, s))));
+    else if (canBring(trip, di, s)) { const b = btn('btn-sm ghost', s.status === 'done' ? 'Not visited' : 'Bring back', done(() => setStatus(trip, s, 'todo')), 'Put back on the list'); b.dataset.icon = 'undo-2'; grid.append(b); }
+    if (canRefit(s)) grid.append(btn('btn-sm ghost', 'Fit it back in', done(() => openFit(trip, di, s))));
     if (s.status === 'todo') { const b = btn('btn-sm ghost', 'Change time', done(() => openTime(trip, s))); b.dataset.icon = 'clock'; grid.append(b); }
     const link = linkEl(s); if (link) { link.className = 'btn-sm ghost place-link'; grid.append(link); }
     const lis = listenFor(trip, s); if (lis) grid.append(listenBtn(lis));
     box.append(grid);
     const opt = (into, icon, text, sub, fn) => { const b = mk('button', 'opt'); b.type = 'button'; b.dataset.icon = icon; b.append(mk('span', '', text)); if (sub) b.append(mk('small', '', sub)); b.addEventListener('click', done(fn)); into.append(b); };
-    if (ti >= 0 && ti !== di && s.status !== 'done' && !s.fixed) opt(box, 'sun', 'Do it today', 'Makes it your next stop', () => {
+    if (ti >= 0 && ti !== di && canRefit(s)) opt(box, 'check', 'We went today', 'Puts it on today as visited', () => {
+      cur.pick = null;
+      commit(trip, s.name + ' visited today.', () => {
+        const x = findStop(trip, s.id); if (!x) return;
+        const list = trip.days[ti].stops;
+        unbook(x.s); Object.assign(x.s, { time: '', part: '', status: 'done', at: Date.now(), off: -new Date().getTimezoneOffset() });
+        placeStop(trip, x.s, ti, list.map((z) => z.status === 'done').lastIndexOf(true) + 1);
+      }, { trip: trip.id, stop: s.id });
+    });
+    if (ti >= 0 && ti !== di && (canRefit(s) || (s.status === 'todo' && !s.fixed))) opt(box, 'sun', 'Do it today', 'Makes it your next stop', () => {
       cur.pick = null;
       commit(trip, s.name + ' is next today.', () => {
         const x = findStop(trip, s.id), y = x && trip.days[x.d].stops[x.i]; if (!y) return;
-        y.time = ''; y.part = ''; y.status = 'todo'; y.at = null;
+        unbook(y); y.time = ''; y.part = ''; y.status = 'todo'; y.at = null;
         const list = trip.days[ti].stops, at = list.findIndex((z) => z.status === 'todo');
         placeStop(trip, y, ti, at < 0 ? list.length : at);
       });

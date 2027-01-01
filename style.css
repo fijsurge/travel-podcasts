@@ -965,6 +965,7 @@ html .day-panel .dp-time, html .so-head .dp-time { line-height: 1.2; }
 .day-rows { gap: 8px; }
 .day-eps { display: grid; gap: 8px; margin: 10px 0 18px; }
 .day-eps .opt { margin: 0; }
+.skipped-near { margin: 0 0 14px; }
 .day-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px; text-align: left; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
 .dr-words { flex: 1; min-width: 0; display: grid; }
 .dr-when { font-weight: 800; }
