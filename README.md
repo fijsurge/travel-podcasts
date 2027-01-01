@@ -66,6 +66,9 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
 - **Change plans:** running late, skip the next stop, do another stop first, or add one.
 - **Find a stop** (on a day and on the trip page): search the whole trip by name or type, or show the closest stops
   (worked out on the phone). It says which day each one is on; **Do it today** makes it the next stop.
+- **Skipped stops:** a day lists the skipped places near its stops, from any day of the trip, and its map shows them as grey
+  dashed pins. The trip page lists them all, by town. **Show the closest to me** sorts them by distance (worked out on the phone).
+  Tap one for **Directions**, **Do it today**, **We went today** or **Fit it back in**. A skipped booking comes back with no set time.
 - **Search tab:** finds stops on all your trips by name, address, notes or type, then episodes. Spelling can be a
   little off. Tap a stop to open it on its day. Works offline.
 - **Days** (at the end of a day): the row opens on the day shown, with the days around it in view.

@@ -34,6 +34,8 @@ to a shipped file, so phones pick up the new version.
   new action on a stop goes in its sheet (`openStopActs`), a new trip job in "Calendar, slides and more", not on the page.
 - **Swiping left or right on the day view changes the day** (`wireDaySwipe()`). Rows that scroll sideways, the full-screen map
   and "Edit this day" keep their own touches. The Days buttons stay, for anyone who does not swipe.
+- **Skipped stops stay findable** (`skippedNear()`, `openSkipped()`): one row on the day, one on the trip page, and dashed pins on the map.
+  They never count as part of the day, and the map does not zoom out for them.
 - Tapping a stop's icon changes its type (`openKind`).
 - **The trip card (`progressCard()`) never counts down to the end.** It counts what you have done, and looks ahead only to the
   next move. No "days left", "last day" or percentages; "Day 5 of 10" shows only after a tap. Each day's `stay` is the town you sleep in.
