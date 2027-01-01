@@ -54,8 +54,10 @@ only by adding new `episodes/*.md` files and the rebuilt `library.json`.
 - Cover the day's stops in order, using their own coordinates for `stops:` so the app links each chapter to its stop.
   - Leave out `travel` stops and anywhere people stay (hotels, rentals).
   - Include a restaurant only if it is a real public place worth a word, and keep it short.
-  - Split the day into separate episodes wherever a stretch is not walkable: a cab, a train, a ferry, or a long gap.
-    One episode covers each walkable stretch, with 2 to 7 stops.
+  - **Make one episode for the whole day.** Split it only where the day needs a cab, a train, a ferry or another ride,
+    or where there are more than 7 stops. Then one episode covers each walkable stretch.
+  - A long gap in the day (a rest, a show, dinner hours later) is never a reason to split. Say at the end of that stop
+    that it is a good place to pause, and give the way to the next one.
 - The `stops:`, `hints:` and `maps:` front matter lines follow the existing walks, with one entry per stop in order.
   For `maps:`, use the place's real name, the city, and a street address for buildings.
 - Title and series follow the city, for example "Walking Lisbon: Belém and the Monastery", series "Lisbon".
