@@ -2963,8 +2963,10 @@
     top.append(lineRow, mapBox, panel);
     const film = mk('p', 'fine', filmText(trip)); film.id = 'film-note'; film.setAttribute('role', 'status'); film.hidden = !film.textContent;
     const pack = packOnDay(trip, di); if (pack) box.append(pack);
-    box.append(film, top, ...(wear ? [wear] : []), rest);
-    const shown = () => day.stops.find((s) => s.id === cur.pick) || hereStop(trip, di) || todo(day)[0] || null;
+    const where = isToday && day.stops.some(hasLoc) ? mk('section', 'day-gps') : null;
+    if (where) where.setAttribute('aria-label', 'Your location');
+    box.append(film, top, ...(where ? [where] : []), ...(wear ? [wear] : []), rest);
+    const shown = () => day.stops.find((s) => s.id === cur.pick) || gpsStop(trip, di) || (gpsAway(trip, di) ? null : hereStop(trip, di)) || todo(day)[0] || null;
     const draw = () => {
       const done = day.stops.filter((s) => s.status === 'done').length;
       line.textContent = dayLabel(dayDate(trip, di)) + (day.stops.length ? ' · ' + done + ' of ' + day.stops.length + ' visited' : '');
@@ -2979,6 +2981,8 @@
     };
     const pick = draw();
     cur.redraw = draw;
+    if (where) gpsRow(where, trip, di);
+    gpsSync();
     const near = skippedNear(trip, di).filter((x) => x.di !== di);
     drawDayMap(mapBox, day.stops, 'day', () => (shown() || {}).id, pick,
       { stops: near.map((x) => x.s), onTap: (s) => openStopActs(trip, near.find((x) => x.s === s).di, s) });
@@ -3034,6 +3038,66 @@
     const s = trip.days[di].stops.filter((x) => x.status === 'done' && x.at).sort((a, b) => b.at - a.at)[0];
     if (!s || s.kind === 'travel' || store.get('tp.left', '') === s.id + ':' + s.at) return null;
     return Date.now() - s.at < Math.max(120, durOf(s) + 60) * 60000 ? s : null;
+  }
+  /* ---------- your location picks the stop shown (today only, and only once you turn it on: tp.gps) ----------
+   * It runs while today's page is on screen and never leaves the phone. It only changes which stop is shown: ticking
+   * Visited stays your tap, as being near a place is not the same as having been in. */
+  const GPS_IN = 150, GPS_OUT = 250, GPS_GONE = 400, GPS_POOR = 200; // metres
+  const gps = { watch: null, pos: null, err: '', stop: null, away: false };
+  const gpsOn = () => store.get('tp.gps', false) === true;
+  const gpsPos = () => (gpsOn() && gps.pos && Date.now() - gps.pos.at < (gps.pos.live ? 30 : 5) * 60000 && gps.pos.acc <= GPS_POOR ? gps.pos : null);
+  // Runs only while it is of use.
+  function gpsSync() {
+    const trip = cur.page === 'day' && tripById(cur.id), g = navigator.geolocation;
+    const want = !!(gpsOn() && g && trip && tripsVisible() && !document.hidden && dayDate(trip, cur.day) === todayISO());
+    if (want === (gps.watch != null)) return;
+    if (!want) { g.clearWatch(gps.watch); gps.watch = null; if (gps.pos) gps.pos.live = false; return; }
+    gps.watch = g.watchPosition((p) => {
+      gps.err = ''; gps.pos = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy || 0, at: Date.now(), live: true }; gpsMoved();
+    }, (e) => { gps.err = e.code === 1 ? 'blocked' : 'lost'; gpsMoved(); }, { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+  }
+  // The stop of the day you are standing at, or null. The stop you ticked last wins unless another is clearly closer.
+  function gpsStop(trip, di) {
+    const at = gpsPos(); if (!at || dayDate(trip, di) !== todayISO()) return null;
+    const last = hereStop(trip, di), left = store.get('tp.left', '');
+    const near = trip.days[di].stops.filter((s) => hasLoc(s) && s.status !== 'skipped' && !(s.status === 'done' && left === s.id + ':' + s.at))
+      .map((s) => ({ s, m: metres(at, s) - (s === last ? 60 : s.status === 'todo' ? 20 : 0) })).filter((x) => x.m <= (x.s.id === gps.stop ? GPS_OUT : GPS_IN)).sort((a, b) => a.m - b.m);
+    return near.length ? near[0].s : null;
+  }
+  // You have walked away from the stop you ticked, without saying so.
+  function gpsAway(trip, di) {
+    const at = gpsPos(), s = at && hereStop(trip, di);
+    return !!s && hasLoc(s) && metres(at, s) > GPS_GONE + at.acc;
+  }
+  function gpsMoved() {
+    const trip = cur.page === 'day' && tripById(cur.id);
+    if (!gpsOn() || !trip || !cur.redraw || !tripsVisible() || dialogOpen() || document.body.classList.contains('map-open')) return; // not while you are busy
+    const s = gpsStop(trip, cur.day), away = gpsAway(trip, cur.day), id = s ? s.id : null;
+    if (id !== gps.stop || away !== gps.away) {
+      if (id && id !== gps.stop) cur.pick = null; // you got somewhere: that beats a stop you were only looking at
+      gps.stop = id; gps.away = away; cur.redraw();
+    }
+    gpsDraw(trip, cur.day);
+  }
+  function gpsWords(trip, di) {
+    const s = gpsStop(trip, di);
+    return !navigator.geolocation ? 'This phone cannot share its location.' : gps.err === 'blocked' ? 'Location is blocked. Allow it in your phone settings.'
+      : s ? 'Your location: near ' + s.name + '.' : gps.err ? 'Your location cannot be found just now.' : !gps.pos ? 'Finding where you are\u2026'
+        : gps.pos.acc > GPS_POOR ? 'Your location is not exact enough just now.' : 'You are not near a stop of today.';
+  }
+  function gpsDraw(trip, di) { const p = $('gps-text'), t = gpsOn() ? gpsWords(trip, di) : 'The app can show the stop you are at.'; if (p && p.textContent !== t) p.textContent = t; }
+  function gpsRow(box, trip, di) {
+    const draw = () => {
+      box.textContent = '';
+      const p = mk('p', 'fine'); p.id = 'gps-text'; p.setAttribute('role', 'status');
+      const b = btn('ghost small', gpsOn() ? 'Turn off location' : 'Use my location', () => {
+        store.set('tp.gps', !gpsOn()); gps.pos = null; gps.err = ''; gps.stop = null; gps.away = false;
+        if (gps.watch != null) { navigator.geolocation.clearWatch(gps.watch); gps.watch = null; }
+        gpsSync(); draw(); if (cur.redraw) cur.redraw(); box.querySelector('button').focus({ preventScroll: true });
+      });
+      box.append(p, b); gpsDraw(trip, di);
+    };
+    draw();
   }
   // Under the stop you are at: what comes next, and the one tap that says you have left.
   function onwardBtn(trip, di, s, plan, draw) {
@@ -3097,19 +3161,19 @@
       return;
     }
     const k = day.stops.indexOf(s), r = plan.get(s.id), prev = cameFrom(day, s), leg = s.status === 'todo' ? legShort(prev, s) : null;
-    const here = s === hereStop(trip, di);
+    const near = s === gpsStop(trip, di), here = s.status === 'done' && (near || (s === hereStop(trip, di) && !gpsAway(trip, di)));
     const kind = mk('p', 'dp-kind k-text-' + lookOf(s));
-    kind.append(mk('strong', '', (here ? 'You are here: ' : isToday && s === next ? 'Next: ' : 'Stop ' + (k + 1) + ' of ' + n + ': ') + KINDS[lookOf(s)].label));
+    kind.append(mk('strong', '', (here || near ? 'You are here: ' : isToday && s === next ? 'Next: ' : 'Stop ' + (k + 1) + ' of ' + n + ': ') + KINDS[lookOf(s)].label));
     if (bookedWord(s)) kind.append(mk('span', 'booked', bookedWord(s)));
     box.append(kind);
     const w = whenOf(s, r), when = mk('p', 'dp-time');
     when.append(mk('strong', '', w.text)); if (w.note) when.append(' ', mk('span', '', w.note));
     const row = mk('div', 'dp-head'), words = mk('div', 'dp-words');
     words.append(when, mk('h2', 'dp-name', s.name));
-    row.append(words, T.speakBtn(() => (here ? 'You are here: ' : isToday && s === next ? 'Next: ' : '') + stopWords(trip, s, r ? r.start : null, prev), 'Read ' + s.name + ' aloud'));
+    row.append(words, T.speakBtn(() => (here || near ? 'You are here: ' : isToday && s === next ? 'Next: ' : '') + stopWords(trip, s, r ? r.start : null, prev), 'Read ' + s.name + ' aloud'));
     box.append(row);
     if (r && r.late) box.append(iconLine('late', 'alarm-clock', 'You may be about ' + r.late + ' min late.'));
-    if (leg) {
+    if (leg && !near) {
       const leave = isToday && s === next && r && r.travel ? r.start - r.travel : null;
       const text = leg.text + (leave == null || r.late ? '' : leave <= nowMin() ? '. Leave now.' : '. Leave by ' + clock(leave) + '.');
       const b = btn('dp-leg' + (leg.warn ? ' warn' : ''), '', () => openLeg(trip, prev, s), 'How to get there: ' + text + ' Tap to change.');
@@ -5224,6 +5288,8 @@
     $('inv-link').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); useInvite($('inv-link').value); } });
     $('trip-file').addEventListener('change', () => { const f = $('trip-file').files[0]; $('trip-file').value = ''; if (f) importTrip(f); });
     wireDaySwipe();
+    ['hashchange', 'visibilitychange'].forEach((ev) => (ev === 'hashchange' ? window : document).addEventListener(ev, () => setTimeout(gpsSync, 0)));
+    setInterval(() => { gpsSync(); gpsMoved(); }, 10000); // and what waited for a closed sheet
     // A day view left open re-times itself as the clock moves on.
     setInterval(() => { if (cur.page === 'day' && cur.redraw && tripsVisible() && !document.hidden && !$('main').querySelector(':focus') && !document.querySelector('dialog[open]')) { const t = tripById(cur.id); if (t && dayDate(t, cur.day) === todayISO()) cur.redraw(); } }, 60000);
   }

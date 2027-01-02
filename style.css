@@ -824,6 +824,8 @@ svg.ico { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: current
 .mv-row input { flex: none; width: 1.4rem; height: 1.4rem; margin: 0; }
 .mv-row img { flex: none; width: 64px; height: 64px; object-fit: cover; border-radius: 8px; }
 .mv-row > span { min-width: 0; overflow-wrap: anywhere; }
+.day-gps { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 12px 0; }
+.day-gps p { flex: 1 1 12rem; margin: 0; }
 .dp-next { margin: 10px 0 0; }
 .dp-next .late { color: var(--danger); font-weight: 650; }
 .memos { margin: 4px 0; padding-left: 1.3rem; }
