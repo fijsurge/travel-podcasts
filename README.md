@@ -51,7 +51,8 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
   out from your plan (days of clothes, booked dinners, tickets, the journey), what the weather there calls for, and things to tick.
   The forecast (Open-Meteo) covers about the next two weeks; the last one is kept for when you are offline. **Change the list** adds or
   removes things. Both phones share the ticks. It is also under **Calendar, slides and more**.
-- **Day view:** the map, then the next stop: when it is, when to leave, **Directions** and **Visited**. Tap the coloured
+- **Day view:** the map, then the next stop: when it is, when to leave, **Directions** and **Visited**. After **Visited** the page stays on
+  that stop ("You are here") so photos and ratings land in the right place. Tap **Go to the next stop** when you leave. Tap the coloured
   squares or a map pin to look at another stop. The whole day is listed below; tap a stop there for everything else.
   Swipe left or right to change the day. Works offline.
 - **What to wear today:** on today's page, under the stop. It uses the hourly forecast (Open-Meteo) for the rest of the day near
@@ -86,7 +87,10 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
   gives each thought its own box (up to 10 a stop). **Add photos** is below it
   (up to 10 a stop). For a train or taxi, use **Add a memory** on the stop. Memories are shared between your phones like the
   rest of the trip. Photos are shared with everyone on the trip (a smaller copy, through the relay) unless you tick **Private**. Without
-  the relay they stay on the phone that added them. They are not in **Save a copy**, so keep the originals.
+  the relay they stay on the phone that added them. Videos work the same way, up to 100 MB each (about a minute). Sending one takes a while:
+  the day shows how far it is, and it carries on after a break. Others tap **Watch** to get it. Photos and videos are not in **Save a copy**, so keep the originals.
+- **Added to the wrong stop?** Tap **Move photos and memories** (in the stop's sheet or under **Rate it**), tick what to move, then tap the
+  right stop. Guests can move what they added; you can move everything. (Needs the newest relay.)
 - **We are running late** (in Change plans): the app suggests new times for the rest of the day, keeps fixed bookings, and moves what no longer
   fits to the next day. **Fit it back in** shows the best spot for a skipped stop on each day
   still to come, leaving out days in another town. Nothing changes until you tap Apply.

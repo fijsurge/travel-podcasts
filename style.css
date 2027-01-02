@@ -814,6 +814,18 @@ svg.ico { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: current
 .ph-grid figure { margin: 0; display: grid; gap: 4px; align-content: start; min-width: 0; }
 .ph-grid img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: var(--raised); }
 .ph-grid figure.gone img { opacity: .35; }
+#vid-play { width: 100%; max-height: 65vh; border-radius: 12px; background: #000; }
+#vid-play[hidden] { display: none; }
+#rate-move { margin-bottom: 8px; }
+#rate-move[hidden] { display: none; }
+/* moving things to another stop */
+.mv-list { display: grid; gap: 8px; margin: 8px 0 12px; }
+.mv-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.mv-row input { flex: none; width: 1.4rem; height: 1.4rem; margin: 0; }
+.mv-row img { flex: none; width: 64px; height: 64px; object-fit: cover; border-radius: 8px; }
+.mv-row > span { min-width: 0; overflow-wrap: anywhere; }
+.dp-next { margin: 10px 0 0; }
+.dp-next .late { color: var(--danger); font-weight: 650; }
 .memos { margin: 4px 0; padding-left: 1.3rem; }
 .memos li { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #rate-memos { display: grid; gap: 10px; min-width: 0; margin-bottom: 8px; }

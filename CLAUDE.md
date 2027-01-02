@@ -6,7 +6,7 @@ CSS and JavaScript; works offline through `sw.js`.
 - `index.html`: every screen and sheet (dialog). `style.css`: all styling.
 - `ui.js`: icons, Reading settings, microphone buttons, read-aloud on sheets (loads first).
 - `app.js`: episodes, player, library, Create tab, settings. Exposes `window.TP` to the other scripts.
-- `photos.js`: photos on stops, kept on the phone, and the photo PDF for slides. Exposes `window.TPPhotos`. trips.js sends shared ones to the group.
+- `photos.js`: photos and videos on stops, kept on the phone, and the photo PDF for slides. Exposes `window.TPPhotos`. trips.js sends shared ones to the group.
 - `trips.js`: the Trips tab (planning, sync, Claude's suggestions, calendars).
 - `relay/worker.js`: the optional Cloudflare Worker (requests, trip sharing, calendar feeds). See relay/README.md.
 - `tools/`: episode build and audio scripts, `STYLE.md` (episode writing), `TRIP_REQUESTS.md`, `EPISODE_REQUESTS.md`, `icons.py`.
@@ -28,7 +28,9 @@ to a shipped file, so phones pick up the new version.
   these colours for anything else, and always show the kind in words nearby. Visited is a green tick; skipped keeps its own icon, in
   grey with a dashed edge, on the map and in the squares.
 - A reserved meal is a Meal labelled "Booked" (`fixed`), not a Booking. Bookings are shows, tours and tickets.
-- **The day view shows one stop at a time:** map, then the next stop with Directions and Visited (and Website when it has a link, or Book if it still needs booking), then (today only)
+- **Marking a stop visited never leaves it.** The day view stays on it ("You are here", `hereStop()`) until a tap on "Go to the next
+  stop" (`tp.left`), another tick, or a couple of hours. People tick on arrival, then add photos and ratings.
+- **The day view shows one stop at a time:** map, then the stop you are at or the next stop, with Directions and Visited (and Website when it has a link, or Book if it still needs booking), then (today only)
   what to wear, the podcasts, and the whole day as short rows.
   In the list each row has one button: Visited, then Rate it (up to today). Any other
   new action on a stop goes in its sheet (`openStopActs`), a new trip job in "Calendar, slides and more", not on the page.
@@ -48,6 +50,10 @@ to a shipped file, so phones pick up the new version.
   `stop.memo`; a private photo never leaves the phone. Never send a guest `stop.memo`, and never send older things without a tap (`openShareOld()`).
 - **Everything shared says who added it** (`byline()`). An older family memory has no name, as nobody can tell which of you wrote it.
 - **A new private field on a trip or stop stays out of `guestCopy()`** in relay/worker.js, which lists what guests may see.
+- **Added to the wrong stop:** "Move photos and memories" (`openStuff()`, relay op `posts.move`), with Undo. Anything new that can be added
+  to a stop must be movable there too.
+- **A video** is a photo post with a still picture plus `video: { parts, size, type }`. It is sent in parts (`sendFilm()`), carries on after a
+  dropped connection, and is fetched on another phone only when someone taps Watch. Its button says "Watch" with the `video` icon, never play.
 - **Something different from the plan** is an activity ("Also this day", `actsOf()`), never a stop, so it cannot change the day's times.
 - **The same place twice** is put together with `foldStop()`; the stop that stays keeps the other's id in `aka`.
 

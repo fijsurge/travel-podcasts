@@ -92,6 +92,11 @@ deletes the key. Needs the Worker update (the ping reports `share: true`); until
 stored, and a guest can change only what that phone added.
 - `posts/<trip id>.json` lists shared photos, memories, ratings and activities; `photos/<trip id>/` holds the photos (about 300 KB each, at most
   400 a trip). A removed photo is deleted, but stays in the repository's history.
+- A video is a photo post with a still picture. The film is in `videos/<trip id>/<photo id>/`, in parts of about 3 MB (at most 34 parts a video,
+  1.5 GB a trip), sent one by one with op `posts.part` before the post, and read back with `posts.video`. Like photos, removed ones stay in
+  the history, so the repository only grows: keep an eye on its size (GitHub advises under 5 GB).
+- `posts.move` puts a photo, video, memory or rating at another stop: a guest's own, or anything with the family code. Replies carry `v: 2` so the
+  app knows both work; with an older Worker, videos and moves wait on the phone.
 - A guest's stop goes into the trip file with `by` (the name) and `byId` (that phone).
 - `ideas.json` lists guests' ideas. Each is a `trip-request` issue; the family sees Claude's answer only once the guest sends it on.
   At most 4 waiting for each guest.

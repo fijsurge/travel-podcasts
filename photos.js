@@ -1,10 +1,12 @@
 /* Photos on stops, kept on this phone (IndexedDB), never in the trip itself. Each is { id, stop, at, blob }, found by its
- * stop's id. trips.js sends the shared ones to the group (runPosts) and keeps the group's here too, marked from: true.
+ * stop's id. A video also has film: true, and video: the film itself (blob is a still picture from it).
+ * trips.js sends the shared ones to the group (runPosts) and keeps the group's here too, marked from: true.
  * Also makes the photo file for slides: one PDF, a photo to a page, each with a heading (NotebookLM reads it as one source).
  * Exposes window.TPPhotos. */
 (() => {
   'use strict';
-  const DB = 'tp-photos', ST = 'photos', MAX = 10; // photos for one stop
+  const DB = 'tp-photos', ST = 'photos', MAX = 10; // photos and videos for one stop
+  const MAX_VIDEO = 100 * 1024 * 1024, PART = 3 * 1024 * 1024; // bytes; a video is sent in parts (relay/worker.js: MAX_PARTS)
   let dbp = null;
   function db() {
     if (!dbp) {
@@ -34,16 +36,17 @@
     return out;
   }
   let last = 0;
-  async function add(stop, blob) {
+  async function add(stop, blob, video) {
     last = Math.max(Date.now(), last + 1); // several picked at once keep their order
-    const p = { id: 'p' + last.toString(36) + Math.random().toString(36).slice(2, 7), stop, at: last, blob };
+    const p = { id: 'p' + last.toString(36) + Math.random().toString(36).slice(2, 7), stop, at: last, blob, ...(video ? { film: true, video } : {}) };
     await run('readwrite', (s) => s.put(p));
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // ask the phone not to clear them
     return p;
   }
   const get = (id) => run('readonly', (s) => s.get(id));
   const put = (p) => run('readwrite', (s) => s.put(p));
-  const ids = () => run('readonly', (s) => s.getAllKeys());
+  // Which stop each one is at: a Map from its id.
+  const where = async () => new Map((await run('readonly', (s) => s.getAll())).map((p) => [p.id, p.stop]));
   const remove = (id) => run('readwrite', (s) => s.delete(id));
   // Photos whose stop is gone wait 60 days (the stop or its trip may be brought back), then go.
   async function sweep(ids) {
@@ -54,6 +57,58 @@
       else if (!p.lost) { p.lost = now; await run('readwrite', (s) => s.put(p)); }
       else if (now - p.lost > 60 * 864e5) await remove(p.id);
     }
+  }
+
+  /* ---------- videos ---------- */
+  const isVideo = (f) => /^video\//.test(f.type) || (!f.type && /\.(mp4|m4v|mov|webm|3gp)$/i.test(f.name || ''));
+  const wait = (el, ev, ms) => new Promise((res, rej) => { el.addEventListener(ev, res, { once: true }); el.addEventListener('error', () => rej(new Error('video')), { once: true }); setTimeout(() => rej(new Error('slow')), ms); });
+  const drawn = (c) => new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('Could not draw it.'))), 'image/jpeg', 0.85));
+  // A picture from the start of a video. When the phone cannot draw it: a plain dark card, as it may still play elsewhere.
+  async function still(file) {
+    const c = document.createElement('canvas'), g = c.getContext('2d'), v = document.createElement('video'), url = URL.createObjectURL(file);
+    try {
+      v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+      const ready = wait(v, 'loadeddata', 8000); v.load(); v.play().catch(() => {}); // an iPhone loads nothing until it plays
+      await ready; v.pause();
+      if (v.duration > 1) { const there = wait(v, 'seeked', 4000); v.currentTime = 0.5; await there.catch(() => {}); }
+      const k = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight));
+      c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+      g.drawImage(v, 0, 0, c.width, c.height);
+      return await drawn(c);
+    } catch (e) {
+      c.width = c.height = 600; g.fillStyle = '#2b3a42'; g.fillRect(0, 0, 600, 600);
+      g.fillStyle = '#fff'; g.font = '600 72px sans-serif'; g.textAlign = 'center'; g.fillText('Video', 300, 325);
+      return drawn(c);
+    } finally { v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); }
+  }
+  // Phones write where a video was taken into the file (MP4 and MOV: the boxes udta, meta and uuid). They are blanked in
+  // place, as "free" boxes of the same size, so nothing else in the file moves. Other kinds of file come back as they are.
+  const PLACE = new Set(['udta', 'meta', 'uuid']);
+  function blank(b, from, to) { // the boxes inside moov, and inside each of its tracks
+    const d = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    for (let at = from; at + 8 <= to;) {
+      const size = d.getUint32(at) || to - at, type = String.fromCharCode(...b.subarray(at + 4, at + 8)), end = at + size;
+      if (size < 8 || end > to) return;
+      if (PLACE.has(type)) { b.set([102, 114, 101, 101], at + 4); b.fill(0, at + 8, end); } else if (type === 'trak') blank(b, at + 8, end);
+      at = end;
+    }
+  }
+  async function noPlace(file) {
+    const out = [];
+    for (let at = 0; at < file.size;) {
+      const h = new Uint8Array(await file.slice(at, at + 16).arrayBuffer()), d = new DataView(h.buffer);
+      if (h.length < 8) { out.push(file.slice(at)); break; }
+      const type = String.fromCharCode(...h.subarray(4, 8)); let size = d.getUint32(0);
+      if (!at && type !== 'ftyp' && type !== 'moov' && type !== 'mdat' && type !== 'wide' && type !== 'free') return file; // not this kind of file
+      if (size === 1 && h.length === 16) size = d.getUint32(8) * 2 ** 32 + d.getUint32(12); else if (!size) size = file.size - at;
+      if (size < 8) { out.push(file.slice(at)); break; }
+      const end = Math.min(at + size, file.size);
+      if (type === 'moov') { const b = new Uint8Array(await file.slice(at, end).arrayBuffer()); blank(b, 8, b.length); out.push(b); }
+      else if (PLACE.has(type)) { const b = new Uint8Array(await file.slice(at, end).arrayBuffer()); b.set([102, 114, 101, 101], 4); b.fill(0, 8); out.push(b); }
+      else out.push(file.slice(at, end));
+      at = end;
+    }
+    return new Blob(out, { type: file.type || 'video/mp4' });
   }
 
   // One page: the heading above the photo, drawn as a picture so any language's letters work.
@@ -97,5 +152,5 @@
     put('trailer\n<< /Size ' + size + ' /Root 1 0 R >>\nstartxref\n' + start + '\n%%EOF\n');
     return new Blob(parts, { type: 'application/pdf' });
   }
-  window.TPPhotos = { MAX, list, forStops, get, put, ids, add, remove, sweep, pdf };
+  window.TPPhotos = { MAX, MAX_VIDEO, PART, list, forStops, get, put, where, add, remove, sweep, pdf, isVideo, still, noPlace };
 })();
