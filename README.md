@@ -89,6 +89,8 @@ Each kind has its own colour and icon everywhere; a reserved dinner is a meal ma
   rest of the trip. Photos are shared with everyone on the trip (a smaller copy, through the relay) unless you tick **Private**. Without
   the relay they stay on the phone that added them. Videos work the same way, up to 100 MB each (about a minute). Sending one takes a while:
   the day shows how far it is, and it carries on after a break. Others tap **Watch** to get it. Photos and videos are not in **Save a copy**, so keep the originals.
+- **Use my location** (on today's page): shows the stop you are near, and moves on when you have walked away. It works only while that page is
+  on screen, and your location stays on the phone. You still tap **Visited** yourself. On an iPhone it needs **Precise Location** on.
 - **Added to the wrong stop?** Tap **Move photos and memories** (in the stop's sheet or under **Rate it**), tick what to move, then tap the
   right stop. Guests can move what they added; you can move everything. (Needs the newest relay.)
 - **We are running late** (in Change plans): the app suggests new times for the rest of the day, keeps fixed bookings, and moves what no longer

@@ -30,6 +30,7 @@ to a shipped file, so phones pick up the new version.
 - A reserved meal is a Meal labelled "Booked" (`fixed`), not a Booking. Bookings are shows, tours and tickets.
 - **Marking a stop visited never leaves it.** The day view stays on it ("You are here", `hereStop()`) until a tap on "Go to the next
   stop" (`tp.left`), another tick, or a couple of hours. People tick on arrival, then add photos and ratings.
+- **Location** (`tp.gps`, off until asked for) only chooses which stop the day view shows (`gpsStop()`). It never ticks a stop, and never leaves the phone.
 - **The day view shows one stop at a time:** map, then the stop you are at or the next stop, with Directions and Visited (and Website when it has a link, or Book if it still needs booking), then (today only)
   what to wear, the podcasts, and the whole day as short rows.
   In the list each row has one button: Visited, then Rate it (up to today). Any other
