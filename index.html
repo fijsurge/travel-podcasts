@@ -826,10 +826,11 @@
     <h3 class="sec">What do you want to remember?</h3>
     <div id="rate-memos" role="group" aria-label="Your memories"></div>
     <button class="ghost wide" id="rate-memo-add" type="button">Add another memory</button>
-    <div id="rate-photos" class="ph-grid" role="group" aria-label="Photos"></div>
-    <button class="ghost wide" id="rate-ph-add" type="button" data-icon="image-plus">Add photos</button>
-    <input id="rate-ph-file" type="file" accept="image/*" multiple hidden>
+    <div id="rate-photos" class="ph-grid" role="group" aria-label="Photos and videos"></div>
+    <button class="ghost wide" id="rate-ph-add" type="button" data-icon="image-plus">Add photos or videos</button>
+    <input id="rate-ph-file" type="file" accept="image/*,video/*" multiple hidden>
     <p class="fine" id="rate-ph-note" role="status"></p>
+    <button class="ghost wide" id="rate-move" type="button" data-icon="corner-up-right" hidden>Move photos and memories</button>
     <div id="rate-faces">
     <h3 class="sec">Rate it</h3>
     <div id="rate-picked" role="group" aria-label="Your rating"></div>
@@ -839,6 +840,17 @@
       <input id="rate-any" type="text" placeholder="Use your emoji keyboard" autocomplete="off" data-mic="off">
     </label>
     </div>
+    <button class="primary wide" value="close">Done</button>
+  </form>
+</dialog>
+
+<!-- A video on a stop (trips.js, watch) -->
+<dialog id="dlg-video">
+  <form method="dialog" class="sheet">
+    <h2>Video</h2>
+    <p class="fine" id="vid-note" role="status"></p>
+    <video id="vid-play" controls playsinline hidden></video>
+    <button class="ghost wide" id="vid-save" type="button" hidden>Save the video</button>
     <button class="primary wide" value="close">Done</button>
   </form>
 </dialog>

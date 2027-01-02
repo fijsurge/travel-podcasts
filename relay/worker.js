@@ -421,6 +421,13 @@ async function guestTrip(env, id, key) {
 const POST_ID = /^[pmra][a-z0-9]{8,40}$/, STOP_ID = /^[a-z0-9]{2,40}$/i, ME = /^[a-f0-9]{32}$/;
 const MAX_POSTS = 800, MAX_PHOTOS = 400, MAX_PHOTO_B64 = 1400000, MAX_STOPS = 400;
 const postsPath = (id) => '/repos/' + TRIPS_REPO + '/contents/posts/' + id + '.json';
+// A video is a photo post with a still picture, plus { parts, size, type }: the film itself is in pieces of about 3 MB,
+// videos/<trip id>/<photo id>/<piece>, sent before the post ("TPPART {json}\n<base64>"). GitHub takes at most 100 MB a file.
+const MAX_PART_B64 = 4200000, MAX_PARTS = 34, MAX_VIDEOS = 1.5e9; // the last is bytes of video for one trip
+const VIDEO_TYPE = /^video\/[a-z0-9.+-]{2,40}$/;
+const videoDir = (id, pid) => '/repos/' + TRIPS_REPO + '/contents/videos/' + id + '/' + pid;
+const partName = (n) => String(n).padStart(2, '0');
+const POSTS_V = 2; // tells the app this relay knows videos and posts.move
 const photoPath = (id, pid) => '/repos/' + TRIPS_REPO + '/contents/photos/' + id + '/' + pid + '.jpg';
 const oneLine = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n).trim();
 async function whoIs(me) { // the phone's secret never leaves here, only this
@@ -451,7 +458,14 @@ async function postsChange(env, id, change) {
   }
   return { res: reply({ ok: false, error: 'Someone else was saving. It will try again.' }, 503) };
 }
-const postsOut = (cur, by) => cur.posts.map((p) => ({ id: p.id, stop: p.stop, kind: p.kind, text: p.text, at: p.at, time: p.time, what: p.what, name: p.anon ? '' : cur.names[p.by] || (p.guest ? 'a guest' : ''), mine: !!by && p.by === by }));
+const videoBytes = (cur) => cur.posts.reduce((a, p) => a + ((p.video && p.video.size) || 0), 0);
+async function videoParts(env, id, pid) { // [{ name, size, sha }], [] when there are none, or null when GitHub is busy
+  const r = await gh(env, videoDir(id, pid) + '?ref=main');
+  if (r.status === 404) return [];
+  if (!r.ok) return null;
+  const l = await r.json(); return Array.isArray(l) ? l : null;
+}
+const postsOut = (cur, by) => cur.posts.map((p) => ({ id: p.id, stop: p.stop, kind: p.kind, text: p.text, at: p.at, time: p.time, what: p.what, video: p.video, name: p.anon ? '' : cur.names[p.by] || (p.guest ? 'a guest' : ''), mine: !!by && p.by === by }));
 // data: { op, me, name, ... }; family: true when it came with the family code.
 async function posts(env, id, data, family, b64) {
   const by = await whoIs(data.me), name = oneLine(data.name, 30);
@@ -459,7 +473,7 @@ async function posts(env, id, data, family, b64) {
   if (data.op === 'posts.list') {
     // A new name shows on everything this phone added before, too.
     const done = await postsChange(env, id, (cur) => { if (!name || !cur.names[by] || cur.names[by] === name) return false; cur.names[by] = name; });
-    return done.res || reply({ ok: true, posts: postsOut(done.cur, by) }, 200);
+    return done.res || reply({ ok: true, v: POSTS_V, posts: postsOut(done.cur, by) }, 200);
   }
   const pid = String(data.id || '');
   if (data.op === 'stop.put' || data.op === 'stop.del') return family ? reply({ ok: false, error: 'Stops are saved with the trip.' }, 400) : guestStop(env, id, data, by, name);
@@ -473,6 +487,33 @@ async function posts(env, id, data, family, b64) {
     if (!r.ok) return reply({ ok: false, missing: r.status === 404, error: 'Could not read that photo just now.' }, r.status === 404 ? 404 : 502);
     return new Response(r.body, { status: 200, headers: { 'Content-Type': 'image/jpeg', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': SITE, 'Vary': 'Origin' } });
   }
+  if (data.op === 'posts.part') { // one piece of a video, before its post
+    const n = data.n, parts = data.parts;
+    if (pid[0] !== 'p' || !Number.isInteger(n) || !Number.isInteger(parts) || n < 0 || n >= parts) return reply({ ok: false, error: 'That is not a video.' }, 400);
+    if (parts > MAX_PARTS || !b64 || b64.length > MAX_PART_B64) return reply({ ok: false, error: 'That video is too big.' }, 413);
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return reply({ ok: false, error: 'That is not a video.' }, 415);
+    if (n === 0) {
+      const cur = await postsGet(env, id);
+      if (cur.error) return reply({ ok: false, error: 'Could not save that video just now.' }, 502);
+      if (videoBytes(cur) + (Number(data.size) || 0) > MAX_VIDEOS) return reply({ ok: false, full: true, error: 'This trip has no room for more videos.' }, 413);
+    }
+    let r;
+    for (let tries = 0; tries < 3; tries++) {
+      r = await gh(env, videoDir(id, pid) + '/' + partName(n), { method: 'PUT', body: '{"message":"Video for trip ' + id + '","branch":"main","content":"' + b64 + '"}' });
+      if (r.status !== 409) break;
+    }
+    if (!r.ok && r.status !== 422) return reply({ ok: false, error: 'GitHub refused the video (' + r.status + ').' }, 502); // 422: already there
+    return reply({ ok: true }, 200);
+  }
+  if (data.op === 'posts.video') { // one piece back
+    const cur = await postsGet(env, id);
+    if (cur.error) return reply({ ok: false, error: 'Could not read that video just now.' }, 502);
+    const p = cur.posts.find((x) => x.id === pid && x.video);
+    if (!p || !Number.isInteger(data.n) || data.n < 0 || data.n >= p.video.parts) return reply({ ok: false, missing: true, error: 'That video was removed.' }, 404);
+    const r = await gh(env, videoDir(id, pid) + '/' + partName(data.n) + '?ref=main', { accept: 'application/vnd.github.raw+json' });
+    if (!r.ok) return reply({ ok: false, missing: r.status === 404, error: 'Could not read that video just now.' }, r.status === 404 ? 404 : 502);
+    return new Response(r.body, { status: 200, headers: { 'Content-Type': 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': SITE, 'Vary': 'Origin' } });
+  }
   if (data.op === 'posts.add') { // also saves a change to a memory this phone added
     const photo = pid[0] === 'p', stop = String(data.stop || ''), text = photo ? '' : String(data.text || '').trim().slice(0, 1000);
     if (!STOP_ID.test(stop) || (!photo && !text)) return reply({ ok: false, error: 'There is nothing to save.' }, 400);
@@ -482,11 +523,21 @@ async function posts(env, id, data, family, b64) {
       if (cur.posts.length >= MAX_POSTS || (photo && cur.posts.filter((p) => p.kind === 'photo').length >= MAX_PHOTOS)) return reply({ ok: false, full: true, error: 'This trip is full. Remove some photos first.' }, 413);
       return null;
     };
+    let video = null;
     if (photo) {
       const cur = await postsGet(env, id);
       if (cur.error) return reply({ ok: false, error: 'Could not save that photo just now.' }, 502);
       const no = check(cur); if (no) return no;
-      if (cur.posts.some((p) => p.id === pid)) return reply({ ok: true, posts: postsOut(cur, by) }, 200); // sent before; the answer got lost
+      if (cur.posts.some((p) => p.id === pid)) return data.moved === true ? posts(env, id, Object.assign({}, data, { op: 'posts.move' }), family) : reply({ ok: true, v: POSTS_V, posts: postsOut(cur, by) }, 200); // sent before; the answer got lost
+      if (data.video) { // every piece must be here first; "next" says which one is not
+        const want = Number(data.video.parts), type = String(data.video.type || '');
+        if (!Number.isInteger(want) || want < 1 || want > MAX_PARTS || !VIDEO_TYPE.test(type)) return reply({ ok: false, error: 'That is not a video.' }, 415);
+        const have = await videoParts(env, id, pid);
+        if (!have) return reply({ ok: false, error: 'Could not save that video just now.' }, 502);
+        for (let n = 0; n < want; n++) if (!have.some((f) => f.name === partName(n))) return reply({ ok: false, next: n, error: 'Part of the video is missing.' }, 409);
+        video = { parts: want, size: have.reduce((a, f) => a + (f.size || 0), 0), type };
+        if (videoBytes(cur) + video.size > MAX_VIDEOS) return reply({ ok: false, full: true, error: 'This trip has no room for more videos.' }, 413);
+      }
       if (!b64 || b64.length > MAX_PHOTO_B64) return reply({ ok: false, error: 'That photo is too large.' }, 413);
       if (!b64.startsWith('/9j/') || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return reply({ ok: false, error: 'That is not a JPEG photo.' }, 415);
       let r;
@@ -500,18 +551,18 @@ async function posts(env, id, data, family, b64) {
       const no = check(cur); if (no) return no;
       const was = cur.posts.find((p) => p.id === pid);
       if (name) cur.names[by] = name;
-      if (was) { was.text = text; return undefined; }
+      if (was) { was.text = text; if (data.moved === true) was.stop = stop; return undefined; }
       const at = Number.isFinite(data.at) && data.at > 0 && data.at < Date.now() + 86400000 ? data.at : Date.now();
-      cur.posts.push(Object.assign({ id: pid, stop, kind: photo ? 'photo' : pid[0] === 'r' ? 'rate' : pid[0] === 'a' ? 'act' : 'memo', text, at, by }, pid[0] === 'a' ? { time: /^\d{2}:\d{2}$/.test(data.time || '') ? data.time : '', what: /^[a-z]{3,12}$/.test(data.what || '') ? data.what : 'sight' } : {}, family ? {} : { guest: true }, data.anon === true ? { anon: true } : {}));
+      cur.posts.push(Object.assign({ id: pid, stop, kind: photo ? 'photo' : pid[0] === 'r' ? 'rate' : pid[0] === 'a' ? 'act' : 'memo', text, at, by }, pid[0] === 'a' ? { time: /^\d{2}:\d{2}$/.test(data.time || '') ? data.time : '', what: /^[a-z]{3,12}$/.test(data.what || '') ? data.what : 'sight' } : {}, video ? { video } : {}, family ? {} : { guest: true }, data.anon === true ? { anon: true } : {}));
       return undefined;
     });
-    return done.res || reply({ ok: true, posts: postsOut(done.cur, by) }, 200);
+    return done.res || reply({ ok: true, v: POSTS_V, posts: postsOut(done.cur, by) }, 200);
   }
   if (data.op === 'posts.del') {
     let photo = false;
     const done = await postsChange(env, id, (cur) => {
       const p = cur.posts.find((x) => x.id === pid);
-      if (!p) return false;
+      if (!p) { photo = pid[0] === 'p'; return false; } // perhaps a video that was only partly sent
       if (!family && p.by !== by) return reply({ ok: false, error: 'Only the person who added it can remove it.' }, 403);
       photo = p.kind === 'photo'; cur.posts = cur.posts.filter((x) => x !== p);
       return undefined;
@@ -520,8 +571,20 @@ async function posts(env, id, data, family, b64) {
     if (photo) { // it is off the list already, so nobody can open it; the file goes too
       const f = await gh(env, photoPath(id, pid) + '?ref=main');
       if (f.ok) { const { sha } = await f.json(); await gh(env, photoPath(id, pid), { method: 'DELETE', body: JSON.stringify({ message: 'Remove a photo from trip ' + id, sha, branch: 'main' }) }); }
+      for (const x of (await videoParts(env, id, pid)) || []) await gh(env, videoDir(id, pid) + '/' + x.name, { method: 'DELETE', body: JSON.stringify({ message: 'Remove a video from trip ' + id, sha: x.sha, branch: 'main' }) });
     }
-    return reply({ ok: true, posts: postsOut(done.cur, by) }, 200);
+    return reply({ ok: true, v: POSTS_V, posts: postsOut(done.cur, by) }, 200);
+  }
+  if (data.op === 'posts.move') { // added to the wrong stop: it goes to another one. The family can move anything.
+    const stop = String(data.stop || '');
+    if (!STOP_ID.test(stop) || pid[0] === 'a') return reply({ ok: false, error: 'That cannot be moved.' }, 400);
+    const done = await postsChange(env, id, (cur) => {
+      const p = cur.posts.find((x) => x.id === pid);
+      if (!p || p.stop === stop) return false;
+      if (!family && p.by !== by) return reply({ ok: false, error: 'Only the person who added it can move it.' }, 403);
+      p.stop = stop; return undefined;
+    });
+    return done.res || reply({ ok: true, v: POSTS_V, posts: postsOut(done.cur, by) }, 200);
   }
   return reply({ ok: false, error: 'Unknown request.' }, 400);
 }
@@ -648,8 +711,10 @@ async function guestStop(env, id, data, by, name) {
 // The words of a request, or a photo: its details on the first line and the picture after it, passed on without being parsed.
 function readPost(raw) {
   try {
-    if (!raw.startsWith('TPPHOTO ')) return { data: JSON.parse(raw) };
+    const part = raw.startsWith('TPPART ');
+    if (!part && !raw.startsWith('TPPHOTO ')) return { data: JSON.parse(raw) };
     const nl = raw.indexOf('\n');
+    if (part) return { data: Object.assign(JSON.parse(raw.slice(7, nl)), { op: 'posts.part' }), b64: raw.slice(nl + 1) };
     return { data: Object.assign(JSON.parse(raw.slice(8, nl)), { op: 'posts.add' }), b64: raw.slice(nl + 1) };
   } catch (e) { return null; }
 }
@@ -658,7 +723,7 @@ async function guestPost(env, id, key, req) {
   const share = await shareGet(env, id);
   if (share.error) return reply({ ok: false, error: 'Could not reach the trip just now.' }, 502);
   if (!share.key || !same(share.key, key)) return reply({ ok: false, gone: true, error: 'This invite link has stopped working.' }, 404);
-  if (Number(req.headers.get('Content-Length')) > MAX_PHOTO_B64 + 4000) return reply({ ok: false, error: 'That photo is too large.' }, 413);
+  if (Number(req.headers.get('Content-Length')) > MAX_PART_B64 + 4000) return reply({ ok: false, error: 'That is too large.' }, 413);
   const got = readPost(await req.text());
   if (!got || !got.data || typeof got.data !== 'object') return reply({ ok: false, error: 'The request was not readable.' }, 400);
   return posts(env, id, got.data, false, got.b64);
